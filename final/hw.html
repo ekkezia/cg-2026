@@ -1,0 +1,266 @@
+<body bgcolor=#00>
+<center><canvas id=canvas width=800 height=800 style="background-color: white"></canvas>
+<script src=webgl2.js></script>
+<script src=library.js></script>
+<script>
+
+const NS = 3;
+const sphereSize = .1;
+
+function Scene() {
+
+/*
+   BELOW IS AN EXAMPLE OF HOW A PHONG-SHADED MATERIAL MIGHT BE DESCRIBED.
+
+   ********** TO DO FOR HOMEWORK: **********
+
+   INCORPORATE THIS KIND OF MATERIAL INFORMATION INTO YOUR FRAGMENT
+   SHADER SO THAT YOU CAN RENDER DIFFERENT MATERIALS. SEE HOW MANY
+   DIFFERENT MATERIALS (EG: TYPES OF METAL, PLASTIC) YOU CAN CREATE.
+*/
+
+   // https://learnwebgl.brown37.net/10_surface_properties/surface_properties_color.html#examples-of-object-colors-1
+   // thanks arjun
+   let materials = {
+      brass:          { ambient: [0.329412, 0.223529, 0.027451], diffuse: [0.780392, 0.568627, 0.113725], specular: [0.992157, 0.941176, 0.807843, 1.0] },
+      bronze:         { ambient: [0.2125, 0.1275, 0.054],        diffuse: [0.714, 0.4284, 0.18144],       specular: [0.393548, 0.271906, 0.166721, 1.0] },
+      polishedBronze: { ambient: [0.25, 0.148, 0.06475],         diffuse: [0.4, 0.2368, 0.1036],          specular: [0.774597, 0.458561, 0.200621, 1.0] },
+      chrome:         { ambient: [0.25, 0.25, 0.25],             diffuse: [0.4, 0.4, 0.4],                specular: [0.774597, 0.774597, 0.774597, 1.0] },
+      copper:         { ambient: [0.19125, 0.0735, 0.0225],      diffuse: [0.7038, 0.27048, 0.0828],      specular: [0.256777, 0.137622, 0.086014, 1.0] },
+      polishedCopper: { ambient: [0.2295, 0.08825, 0.0275],      diffuse: [0.5508, 0.2118, 0.066],        specular: [0.580594, 0.223257, 0.0695701, 1.0] },
+      gold:           { ambient: [0.24725, 0.1995, 0.0745],      diffuse: [0.75164, 0.60648, 0.22648],    specular: [0.628281, 0.555802, 0.366065, 1.0] },
+      polishedGold:   { ambient: [0.24725, 0.2245, 0.0645],      diffuse: [0.34615, 0.3143, 0.0903],      specular: [0.797357, 0.723991, 0.208006, 1.0] },
+      pewter:         { ambient: [0.105882, 0.058824, 0.113725], diffuse: [0.427451, 0.470588, 0.541176], specular: [0.333333, 0.333333, 0.521569, 1.0] },
+      silver:         { ambient: [0.19225, 0.19225, 0.19225],    diffuse: [0.50754, 0.50754, 0.50754],    specular: [0.508273, 0.508273, 0.508273, 1.0] },
+      polishedSilver: { ambient: [0.23125, 0.23125, 0.23125],    diffuse: [0.2775, 0.2775, 0.2775],       specular: [0.773911, 0.773911, 0.773911, 1.0] },
+      emerald:        { ambient: [0.0215, 0.1745, 0.0215],       diffuse: [0.07568, 0.61424, 0.07568],    specular: [0.633, 0.727811, 0.633, 0.55] },
+      jade:           { ambient: [0.135, 0.2225, 0.1575],        diffuse: [0.54, 0.89, 0.63],             specular: [0.316228, 0.316228, 0.316228, 0.95] },
+      obsidian:       { ambient: [0.05375, 0.05, 0.06625],       diffuse: [0.18275, 0.17, 0.22525],       specular: [0.332741, 0.328634, 0.346435, 0.82] },
+      pearl:          { ambient: [0.25, 0.20725, 0.20725],       diffuse: [1.0, 0.829, 0.829],            specular: [0.296648, 0.296648, 0.296648, 0.922] },
+
+      // not in the table: kept from your old list
+      plastic:        { ambient: [.1, .1, .1],                   diffuse: [.5, .5, .5],                   specular: [.7, .7, .7, 10] },
+   };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+/*
+   ********** TO DO FOR HOMEWORK: **********
+
+   DEFINE A SPHERE TYPE BY IMPLEMENTING A createSphere() FUNCTION.
+   AS WE DISCUSSED IN CLASS, YOU CAN DO THIS IN ONE OF TWO WAYS:
+
+   (1) LOOP OVER u AND v TO DEFINE LONGITUDE AND LONGITUDE FOR A GLOBE:
+
+      theta = 2 * PI * u   , where 0 <= u <= 1 - longitude (left -> right) - x
+      phi   = PI * v - PI/2, where 0 <= v <= 1 - latitude (up -> bottom) -  y
+
+      ANY POINT [x,y,z] ON THE SPHERE CAN THEN BE DEFINED AS:
+
+         [ cos(theta) * cos(phi) , sin(theta) * cos(phi) , sin(phi ]
+
+   (2) USE THE INFLATED CUBE METHOD:
+
+       (2a) DIVIDE EACH FACE OF THE UNIT CUBE INTO A GRID OF SUMALL SQUARES.
+
+       (2b) NORMALIZE ALL VERTICES (THAT IS, SET THEM TO UNIT LENGTH).
+
+   IN BOTH OF THE ABOVE CASES, THE SURFACE NORMAL IS THE SAME AS THE POINT,
+   BECAUSE THIS IS A UNIT SPHERE.
+*/
+
+// method 1
+   let createSphere = n => {
+      let vertices = [];
+      for (let i = 0 ; i < n ; i++) {
+         for (let j = 0 ; j < n ; j++) {
+         let u0 = i / n; // longitude
+         let v0 = j / n; // latitude
+         let u1 = (i+1) / n;
+         let v1 = (j+1) / n;
+
+         let theta0 = 2 * Math.PI * u0; // longitude (horizontal) -> 0 - 2pi
+         let phi0 = Math.PI * v0 - Math.PI / 2;  // latitude (vertical) -> -pi/2 to pi/2
+
+         let theta1 = 2 * Math.PI * u1;
+         let phi1 = Math.PI * v1 - Math.PI / 2; 
+
+         // for every lat x long, we have 6 vertices (2 triangles) to define the surface of the sphere
+         // z is axis thru poles (into/out)
+         // y is axis thru equator (up/down)
+         // x is axis thru equator (left/right)
+         // the camera is along the z line, so the sphere becomes rotated later
+
+         let p0 = [Math.cos(theta0) * Math.cos(phi1), Math.sin(theta0) * Math.cos(phi1), Math.sin(phi1)]; // top left
+         let p1 = [Math.cos(theta0) * Math.cos(phi0), Math.sin(theta0) * Math.cos(phi0), Math.sin(phi0)]; // bottom left
+         let p2 = [Math.cos(theta1) * Math.cos(phi0), Math.sin(theta1) * Math.cos(phi0), Math.sin(phi0)]; // bottom right
+         let p3 = [Math.cos(theta1) * Math.cos(phi1), Math.sin(theta1) * Math.cos(phi1), Math.sin(phi1)]; // top right
+         
+         let point0 = [...p0, ...p0, u0, v1]; // top left
+         let point1 = [...p1, ...p1, u0, v0]; // bottom left
+         let point2 = [...p2, ...p2, u1, v0]; // bottom right
+         let point3 = [...p3, ...p3, u1, v1]; // top right
+
+         vertices.push(
+            ...point0, ...point1, ...point2, // first triangle
+            ...point0, ...point2, ...point3  // second triangle
+         )
+         }
+      }
+      return vertices;
+   }
+
+   let createCylinder = n => {
+      let vertices = [];
+      for (let i = 0 ; i < n ; i++) {
+         let u0 = i / n;
+         let u1 = (i+1) / n;
+	 let x0 = Math.cos(2 * Math.PI * u0);
+	 let y0 = Math.sin(2 * Math.PI * u0);
+	 let x1 = Math.cos(2 * Math.PI * u1);
+	 let y1 = Math.sin(2 * Math.PI * u1);
+    // (x0,y0) and (x1,y1) are the two points on the circle at either edge of the segment
+    // on z axis
+	 vertices.push(
+	    x0,y0,-1, x0,y0,0, u0,0,  x0,y0, 1, x0,y0,0, u0,1,  x1,y1, 1, x1,y1,0, u1,1, // sides
+	    x1,y1,-1, x1,y1,0, u1,0,  x0,y0,-1, x0,y0,0, u0,0,  x1,y1, 1, x1,y1,0, u1,1,
+
+	    x0,y0, 1, 0,0, 1, 0,1,   x1,y1, 1, 0,0, 1, 0,1,   0, 0, 1, 0,0, 1, 0,1, // everything is lying on position 1 (top cap)
+	    x0,y0,-1, 0,0,-1, 0,0,   x1,y1,-1, 0,0,-1, 0,0,   0, 0,-1, 0,0,-1, 0,0, // bottom cap
+         );
+      }
+      return vertices;
+   }
+
+   // 1, -1, 1, 1, 0, 0, 0, 1
+   // position, normal , uv
+   // aPos,     aNor,  , aUV
+   // aNor -> lighting usage
+   // aUV -> texture 
+   let createCube = () => [
+       1,-1, 1,  1,0,0, 0,1,   1, 1,-1,  1,0,0, 1,0,   1,-1,-1,  1,0,0, 0,0,
+       1,-1, 1,  1,0,0, 0,1,   1, 1,-1,  1,0,0, 1,0,   1, 1, 1,  1,0,0, 1,1,
+      -1,-1, 1, -1,0,0, 0,1,  -1, 1,-1, -1,0,0, 1,0,  -1,-1,-1, -1,0,0, 0,0,
+      -1,-1, 1, -1,0,0, 0,1,  -1, 1,-1, -1,0,0, 1,0,  -1, 1, 1, -1,0,0, 1,1,
+
+      -1, 1, 1, 0, 1,0, 0,1,   1, 1,-1, 0, 1,0, 1,0,  -1, 1,-1, 0, 1,0, 0,0,
+      -1, 1, 1, 0, 1,0, 0,1,   1, 1,-1, 0, 1,0, 1,0,   1, 1, 1, 0, 1,0, 1,1,
+      -1,-1, 1, 0,-1,0, 0,1,   1,-1,-1, 0,-1,0, 1,0,  -1,-1,-1, 0,-1,0, 0,0,
+      -1,-1, 1, 0,-1,0, 0,1,   1,-1,-1, 0,-1,0, 1,0,   1,-1, 1, 0,-1,0, 1,1,
+
+      -1, 1, 1, 0,0, 1, 0,1,   1,-1, 1, 0,0, 1, 1,0,  -1,-1, 1, 0,0, 1, 0,0,
+      -1, 1, 1, 0,0, 1, 0,1,   1,-1, 1, 0,0, 1, 1,0,   1, 1, 1, 0,0, 1, 1,1,
+      -1, 1,-1, 0,0,-1, 0,1,   1,-1,-1, 0,0,-1, 1,0,  -1,-1,-1, 0,0,-1, 0,0,
+      -1, 1,-1, 0,0,-1, 0,1,   1,-1,-1, 0,0,-1, 1,0,   1, 1,-1, 0,0,-1, 1,1,
+   ];
+
+   let shapes = [];
+   
+   let decideShape = n => {
+      switch (n % 3) {
+         case 0: return createSphere(50);
+         case 1: return createCylinder(50);
+         case 2: return createCube();
+      }
+   }
+
+   for (let i = 0; i < 50; i++) {
+      shapes.push({
+         material: Object.values(materials)[i % Object.values(materials).length],
+         vertices: decideShape(i),
+         matrix: new Matrix(),
+         size: [sphereSize, sphereSize, sphereSize],
+      });
+   };
+
+   this.shapes = shapes;
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+   
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+
+   void main() {
+      vec3 nor = normalize(vNor);
+      // float a = .5 * dot(nor,uAmbient);
+      // float d = .5 + max(0.,a) + max(0.,-a);
+//    d *= .5 + .5 * noise(10.*vec3(vUV,.5));
+
+      vec3 L = normalize(vec3(-.7)); // light direction
+      vec3 W = normalize(vec3(0.,0.,1.)); // -W -> eye direction
+      vec3 R = 2. * dot(nor, L) * nor - L;            // light mirrored about the normal
+
+      vec3 c = uAmbient + .8 * max(0., dot(nor, L)) * uDiffuse
+               + pow(max(0., dot(-W,R)), uSpecular.a) * uSpecular.rgb; // specularity
+
+      fragColor = vec4(c,1.);
+   }`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+      let time = Date.now() / 1000 - startTime;
+
+/* 
+      WHAT YOU REALLY WANT IS TO BE ABLE TO ANIMATE
+      EACH SHAPE INDEPENDENTLY.
+
+      ********** TO DO FOR HOMEWORK: **********
+
+      GIVE EACH SHAPE ITS OWN matrix PROPERTY. THEN IN
+      FILE webgl2.js, MODIFY setInterval() SO THAT IT
+      CALLS setUniform() TO SET THE VALUES OF uMF AND
+      uMI FOR EACH SHAPE BEFORE IT CALLS drawArrays()
+      FOR THAT SHAPE.
+*/
+
+      let col = 10;
+      let row = Math.floor(this.shapes.length / col);
+      for (let i = 0; i < row; i++) { // row
+         for (let j = 0; j < col; j++){ // col
+            let n = i * col + j;
+
+            let m = this.shapes[n].matrix;
+
+            m.identity();
+            m.perspective(10);
+            m.move((j - (col - 1) / 2) * sphereSize * 2, (i - (row - 1) / 2) * sphereSize * 2, 0);
+            m.turnX(time);
+            // m.turnY(2*time);
+            // m.turnZ(3*time);
+            m.scale(...this.shapes[n].size);
+         }
+      }
+
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>
+

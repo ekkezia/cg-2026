@@ -1,0 +1,122 @@
+<!-- Create 1 sphere w raytracing + light -->
+<body bgcolor=#80a0ff>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl.js></script>
+<script>
+
+let NL = 2;
+
+function Scene() {
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   // All uniforms (data values are sent from CPU)
+
+   uniform float uTime;
+   uniform vec3 uL[` + NL + `];
+   uniform vec3 uC[` + NL + `];
+
+   in  vec3 vPos;
+   out vec4 fragColor;
+
+   // Focal length of the camera
+
+   float fl = 3.;
+
+   // sphere or object shall be behind the camera
+   vec4 S = vec4(0., 0., -2.5, .5);
+
+   // A function to trace a ray to a sphere
+
+   float raySphere(vec3 V, vec3 W, vec4 S) {
+      V -= S.xyz; // to normalize the sphere center to (0,0,0)
+      float r = S.w; // S(x,y,z,w)
+      float VW = dot(V, W);
+      float VV = dot(V, V);
+      float d = VW * VW - (VV - r*r);
+      if (d < 0.)
+         return -1.;
+      return -VW - sqrt(d);
+   }
+
+   void main() {
+      fragColor = vec4(0.);
+
+      // Define the ray from the eye to this pixel
+
+      vec3 V = vec3(0.); // ray start vector -> camera starts at 0, 0, 0
+
+      // fl = focal length
+      // create ray direction from the input xy pixel at a designated focal length 
+      vec3 W = normalize(vec3(vPos.xy, -fl)); // ray direction
+
+      // Find the nearest sphere along the ray
+
+      float tMin = 1000.;
+      float t = raySphere(V, W, S);
+      // t >= 0 means the ray hit the sphere in front of the camera.
+      if (t >= 0.) {
+            fragColor = vec4(1.);
+
+            // Find the point on the sphere surface
+
+	    vec3 P = V + t * W;
+
+	    // Find the surface normal
+
+            vec3 N = normalize(P - S.xyz);
+
+	    // Do diffuse shading
+
+	    vec3 c = vec3(.2);
+	    for (int j = 0 ; j < ` + NL + ` ; j++) {
+	       c += .8 * max(0., dot(N, uL[j])) * uC[j];
+      }
+            // Do gamma color correction
+
+		    fragColor = vec4(sqrt(c), 1.);
+      }
+   }`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+
+      // Send current time to fragment shader
+
+      let time = Date.now() / 1000 - startTime;
+      setUniform('1f', 'uTime', time);
+
+      // Sen light source directions to fragment shader
+
+      let L = [2,1,1, 0,-1,0];
+
+      // Normalize light source direction vectors
+
+      for (let j = 0 ; j < NL ; j++) {
+         let x = L[3*j], y = L[3*j+1], z = L[3*j+2];
+	 let r = Math.sqrt(x*x + y*y + z*z);
+	 L[3*j  ] = x/r;
+	 L[3*j+1] = y/r;
+	 L[3*j+2] = z/r;
+      }
+      setUniform('3fv', 'uL', L);
+
+      // Send light source colors to fragment shader
+
+      setUniform('3fv', 'uC', [.5,.75,1., .5,.2,.1]);
+   }
+
+}
+
+gl_start(canvas, new Scene());
+</script>

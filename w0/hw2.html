@@ -1,0 +1,175 @@
+<style>
+  html, body {
+    margin: 0;
+    background: white;
+  }
+  body.dark {
+    background: black;
+  }
+  body.dark .grid {
+    color: black !important;
+  }
+  .grid {
+    position: absolute;
+    top:0;
+    left:0;
+    width: 800px;
+    height: 800px;
+    display: grid;
+    align-items: center;
+    grid-template-columns: repeat(6, 1fr);
+    grid-template-rows: repeat(4, 1fr);
+    color: white;
+    font-size: 84px;
+    text-align: center;
+    z-index:1;
+  }
+</style>
+<body>
+  <div class="grid">
+    <span>00</span>
+    <span>01</span>
+    <span>02</span>
+    <span>03</span>
+    <span>04</span>
+    <span>05</span>
+    <span>06</span>
+    <span>07</span>
+    <span>08</span>
+    <span>09</span>
+    <span>10</span>
+    <span>11</span>
+    <span>12</span>
+    <span>13</span>
+    <span>14</span>
+    <span>15</span>
+    <span>16</span>
+    <span>17</span>
+    <span>18</span>
+    <span>19</span>
+    <span>20</span>
+    <span>21</span>
+    <span>22</span>
+    <span>23</span>
+  </div>
+<center><canvas id=canvas width=800 height=800 style="position:absolute;top:0;left:0;z-index:0;"></canvas>
+<script src=webgl.js>
+</script>
+<script>
+
+function Scene() {
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+   uniform float hour;
+   uniform float minute;
+   uniform float second;
+   uniform float millisecond;
+   uniform float darkMode;
+   in  vec3 vPos;
+   out vec4 fragColor;
+   void main() {
+      float width = 2.;
+      float height = 2.;
+
+      float PI = 3.14;
+      float col = 6.;
+      float row = 4.;
+
+      vec3 ambient_color = darkMode > .5 ? vec3(0.) : vec3(1.); // white
+      vec3 light_color    = darkMode > .5 ? vec3(1.) : vec3(.9, .0, .5); // pink ish
+
+      vec3 L1 = normalize(vec3(-1.,-.1,0.));
+      vec3 L2 = normalize(vec3(-1.,1,0.));
+
+      vec3 pos = vPos;
+      float pz = 1. - dot(pos,pos);
+
+      // start from 0, 0
+      pos.x += 1.;
+      pos.y += -1.;
+      // shift to center on the Y for each clock cell
+      pos.y += .25;
+      // find the x position corresponding to the hour
+      pos.x += -(mod(hour, col) + .5) * (width / col); // multiply by 2 because we previously the range of the canvas is -1->1 => 2 units
+      // shift to the correct row
+      pos.y += (floor((hour / col)) * (height / row)) ; // floor(pos.y/col) gives row idx
+      // minutes
+      pos.x += -(minute / 60. * width / col);
+      // seconds
+      //   float seconds = (second / 60.) * PI * 1.;
+      float milliseconds = (millisecond / 60.) * PI * 1.;
+    
+      // rotate the position based on the seconds
+      //   pos.x += sin(seconds) * .1;
+      //   pos.y += cos(seconds) * .1;
+
+      vec3 p = vec3(pos.xy,sqrt(1. - 10. * dot(pos,pos)));
+
+       // Calculate the dot product of the normal and the light direction
+      float D1 = dot(p,L1);
+      float D2 = dot(p,L2);
+
+      fragColor = darkMode > .5 ? vec4(0., 0., 0., 1.) : vec4(1., 1., 1., 1.);
+
+      if (p.z > 0.) { 
+         // we want light at 1.,1.,1.
+         // we clip diffuse result to be just 0->1
+         float intensity = 8.;
+         float ambient = .05;
+        
+	    // D1 = .4 * max(0., D1 * abs(D1));
+        // D2 = .4 * max(0., D2 * abs(D2));
+
+         float t = millisecond / 60.; // middle -> right -> middle, but i want ping-pong left -> right -> left so we have to expand the range
+         float pingpong = abs(2. * t - 1.); // 1 -> -1 -> 1
+
+         float phase = pingpong * PI;       
+         vec3 lightDir = normalize(vec3(cos(phase) * 10. , 0., 1.));
+        
+        //  vec3 diffuse = D1 * light_color +
+        //                    D2 * light_color;
+        float diffuse = ambient + intensity * max(0., dot(p,lightDir));
+
+        //  vec3 color = ambient_color + light_color * vec3(diffuse); // additive method: always start with ambient as min. light then add more light, causing lights to blow up
+         vec3 color = mix(ambient_color, light_color, diffuse * .6);  // interpolation method
+         
+         float alpha = 1.;
+         fragColor = vec4(color, alpha);
+      }
+   }`;
+
+   let darkMode = false;
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+      const time = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      
+      setUniform('1f', 'hour', time.split(':')[0]);
+      setUniform('1f', 'minute', time.split(':')[1]);
+      setUniform('1f', 'second', time.split(':')[2]);
+      setUniform('1f', 'millisecond', Date.now() % 60000 / 1000);
+      setUniform('1f', 'darkMode', darkMode ? 1 : 0);
+      console.log('now', Date.now() % 60000 / 1000 / 60 * 3.14);
+   }
+
+	   document.addEventListener('keydown', (event) => {
+	      if (event.code === 'Space') {
+	         event.preventDefault();
+	         darkMode = !darkMode;
+	         document.body.classList.toggle('dark', darkMode);
+	      }
+	   });
+}
+
+gl_start(canvas, new Scene());
+</script>
+</body>

@@ -1,0 +1,151 @@
+<center><canvas id=canvas width=1200 height=1200></canvas>
+<script src=library.js></script>
+<script src=table.js></script>
+<script src=volumeMesh.js></script>
+<script src=webgl4.js></script>
+<script>
+function Scene() {
+
+   let water = { ambient: [0,.1,.2], diffuse: [0,.3,.6], specular: [.1,.1,.1,10] };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+
+   const int NB = 32;
+   uniform int uNBlobs;
+   uniform mat4 uBI[NB], uBO[NB], uBM[NB], uBN[NB];
+   float blob(vec4 p) { return 1. - p.x*p.x - p.y*p.y - p.z*p.z; }
+
+   void main() {
+      vec4 pos = vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.);
+
+      if (uNBlobs > 0) {
+         vec4 p = vec4(0.);
+         vec4 n = vec4(0.);
+         for (int i = 0 ; i < NB ; i++) {
+            if (i >= uNBlobs)
+               break;
+            float bo = blob(uBO[i] * .5 * pos);
+            if (bo > 0.) {
+               float bi = blob(uBI[i] * .5 * pos);
+               float t = bo / (bo - bi);
+               p += t * t * (uBM[i] * pos);
+               n += t * t * (nor * uBN[i]);
+            }
+         }
+         pos = p / p.w;
+         nor = n / n.w;
+      }
+
+      pos = uMF * pos;
+      nor = nor * uMI;
+
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+   uniform sampler2D uSampler[16];
+   uniform int uTexture;
+   uniform float uSheer;
+   vec3 La = vec3(-.7), Lb = vec3( .7);
+   vec3 W = vec3(0.,0.,-1.);
+
+   void main() {
+      vec4 txtr = vec4(1.);
+      if (uTexture == 0) txtr = texture(uSampler[0], vUV);
+      if (uTexture == 1) txtr = texture(uSampler[1], vUV);
+      if (uTexture == 2) txtr = texture(uSampler[2], vUV);
+      if (uTexture == 3) txtr = texture(uSampler[3], vUV);
+
+      vec3 N = normalize(vNor);
+      vec3 R = W - 2. * dot(W,N) * N;
+      vec3 color = uAmbient
+         + (uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)) * .5
+         +  uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
+
+      fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
+   }`;
+
+   let BI = [], BO = [], BM = [], BN = [], BC = [];
+   let blobsAnimate = (M, r=.5) => {
+      for (let n in M) {
+         BI[n] = matrixInvert(M[n]);
+         BO[n] = matrixInvert(growBlob(M[n], r));
+         BM[n] = mxm(M[n], BI[n]);
+         BN[n] = matrixInvert(M[n]);
+      }
+   }
+   let growBlob = (I, r) => {
+      let O = I.slice();
+      for (let i = 0 ; i < 12 ; i += 4) {
+         let X = I.slice(i,i+3);
+         [O[i],O[i+1],O[i+2]] = scale(X, 1 + r / norm(X));
+      }
+      return O;
+   }
+   let blobs = (x,y,z) => {
+      let S = p => 1 - p[0]*p[0] - p[1]*p[1] - p[2]*p[2];
+      let p = [x,y,z];
+      let t = -1;
+      for (let n = 0 ; n < BO.length ; n++) {
+         let bo = S(mxp(BO[n], p));
+         if (bo > 0) {
+            let bi = S(mxp(BI[n], p));
+            let b = bo / (bo - bi);
+            t += b * b;
+         }
+      }
+      return t;
+   }
+
+   let startTime = Date.now() / 1000, blinkTime = 0, m = new Matrix();
+
+   // RENDER ONE ANIMATION FRAME
+
+   let f = (x,y,z) => x*x + y*y + z*z - .175 + noise(8*x,8*y,8*z)/10;
+
+   this.update = () => {
+
+      let time = Date.now() / 1000 - startTime;
+
+      let s = n => Math.sin(time + n * Math.PI / 3);
+      let B = [[],[],[]];
+      m.identity()
+       .push().move(-.63+.08*s(1),.4*s(0),0).scale(.2).copyTo(B[0]).pop()
+       .push().move(-.63+.08*s(3),.4*s(2),0).scale(.2).copyTo(B[1]).pop()
+       .push().move(-.63+.08*s(5),.4*s(4),0).scale(.2).copyTo(B[2]).pop();
+
+      blobsAnimate(B, .2);
+
+      m.push().turnY(time)
+              .turnX(time/2)
+              .draw(volumeMesh(blobs, 50), water).pop();
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>
+

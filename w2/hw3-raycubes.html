@@ -1,0 +1,291 @@
+<body bgcolor=#80a0ff>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl.js></script>
+<script>
+
+// Function to normalize a 3D vector
+
+let normalize = v => {
+   let s = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+   return [ v[0] / s, v[1] / s, v[2] / s ];
+}
+
+// Declare number of spheres and number of light sources
+
+const NS = 5;
+const NL = 2;
+
+function Scene() {
+
+   // The vertex shader
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   // The fragment shader
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   // All uniforms (data values are sent from CPU)
+
+   uniform float uTime;
+
+   uniform vec4 uSG[` + NS + `];
+   uniform vec3 uSA[` + NS + `];
+   uniform vec3 uSD[` + NS + `];
+   uniform vec4 uSS[` + NS + `];
+
+   uniform vec3 uLG[` + NL + `];
+   uniform vec3 uLC[` + NL + `];
+
+   in  vec3 vPos;
+   out vec4 fragColor;
+
+   // Focal length of the camera
+
+   float fl = 3.;
+
+   // plane or object shall be behind the camera
+   vec4 PL = vec4(0., 0., -4., .5);
+
+   // A function to trace a ray to a plane
+   float rayPlane(vec3 V, vec3 W, vec4 PL) {
+      // the equation for plane is not defining the size of the plane so we have to clip it manually
+      // ax + by + cz + d = 0
+      // float t = dot(PL.xyz - V, N) / dot(W, N); // raytracing an infinite plane, N is just the same as PL.xyz
+      vec3 N = PL.xyz; // normal vector of the plane  
+      float t = - (dot(V, PL.xyz) + PL.w) / dot (W, PL.xyz);
+      return t;
+   }
+
+   // C = center of cube, xyzw with w being the half-width or r of the cube.
+   vec4 rayCube(vec3 V, vec3 W, vec4 C) {
+      // given the equation ax + by + cz + d < 0 -> half-space for the cube.
+      vec3 P = C.xyz; // point on the surface of the cube
+      vec3 N = C.xyz; // normal vector of the plane
+    
+      vec4 Plo[3];
+      vec4 Phi[3];
+      Plo[0] = vec4(-1., 0., 0., C.x - C.w); //x
+      Plo[1] = vec4(0., -1., 0., C .y - C.w); //y
+      Plo[2] = vec4(0., 0., -1., C.z - C.w); //z
+      Phi[0] = vec4(1., 0., 0., -C.x - C.w); //x
+      Phi[1] = vec4(0., 1., 0., -C.y - C.w); //y
+      Phi[2] = vec4(0., 0., 1., -C.z - C.w); //z
+
+      float tEnter = -10000.;
+      float tExit = 10000.;
+      vec3 NEnter = vec3(0.);
+      vec3 NExit = vec3(0.);
+        
+      for (int i = 0; i < 3; i++) {
+         vec4 currPlo = Plo[i];
+         vec4 currPhi = Phi[i];
+
+         float tLo = rayPlane(V, W, currPlo); 
+         float tHi = rayPlane(V, W, currPhi); 
+            
+         // now we need to find whether the direction is going from tLo -> tHi, or tHi -> tLo
+         // remember that dot product can give the direction of the vector
+         float facingHi = dot(W, currPhi.xyz); // going to the right if x
+         if (facingHi < 0.) {
+            // ray is entering opposite dir, from hi -> lo
+            // position of Enter > position of Exit
+            // update the normal when on latest ray entering
+            if (tHi > tEnter) {
+               tEnter = tHi;
+               NEnter = currPhi.xyz;
+            }
+            // update the normal on first ray exiting
+            if (tLo < tExit) {
+               tExit = tLo;
+               NExit = currPlo.xyz;
+            }
+         } else if (facingHi > 0.) {
+            // ray is entering from lo -> hi
+            // position of Enter < position of Exit
+            // update the normal on latest ray entering
+            if (tLo > tEnter) {
+               tEnter = tLo;
+               NEnter = currPlo.xyz;
+            }
+            // update the normal on first ray exiting
+            if (tHi < tExit) {
+               tExit = tHi;
+               NExit = currPhi.xyz;
+            }
+         } else {
+            // ray is parallel to the plane, so no intersection
+            return vec4(0., 0., 0., -1.);
+         }
+      }
+        
+      if (tEnter < tExit && tExit > 0.) { // tExit cannot be behind the camera, but tEnter could be
+         return vec4(NEnter, tEnter);
+      }
+      return vec4(0., 0., 0., -1.); // (N (vec3), t (float))
+   }
+
+   void main() {
+
+      fragColor = vec4(0.);
+
+      // Define the ray from the eye to this pixel
+
+      vec3 V = vec3(0.);
+      vec3 W = normalize(vec3(vPos.xy, -fl));
+
+      // Find the nearest sphere along the ray
+
+      float tMin = 1000.;
+      for (int i = 0 ; i < ` + NS + ` ; i++) {
+         vec4 result = rayCube(V, W, uSG[i]);
+         float t = result.w;
+         if (t >= 0. && t < tMin) {
+
+            tMin = t;
+
+            fragColor = vec4(1.);
+
+            // Find the point on the cube surface
+
+            vec3 P = V + t * W;
+
+            // Find the surface normal
+
+            // the surface normal of unit cube is just points from its respective face
+            vec3 N = result.xyz;
+
+            // Ambient component of lighting affects the shadow color on the respective cube
+            // uSA is material color but it provides baseline color, so shadow will follow this color
+
+            vec3 c = uSA[i];
+
+            // Add diffuse and specular components from every light source
+
+            for (int j = 0 ; j < ` + NL + ` ; j++) {
+
+               vec3 L = uLG[j];
+               vec3 R = 2. * dot(N,L) * N - L;
+
+               vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j] // uSD is material color, it controls the color under direct illumination
+                       + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j]; // specularity 
+
+               // See whether this point is in shadow from this light source.
+               // the shadow ray begins near the surface of the cube, then goes in the direction of the light 
+               // hence W = L
+               // then it sees if other cube is in the way of the ray
+               vec3 Ws = L;
+               vec3 Vs = P + .001 * L;
+
+               for (int i = 0 ; i < ` + NS + ` ; i++)
+                  if (rayCube(Vs, Ws, uSG[i]).w > 0.)
+                     cj = vec3(0.); // no need to put shadow if the ray is not hitting any other cube
+
+               c += cj;
+            }
+
+            // Add reflection
+
+            vec3 cr = vec3(0.);
+
+            vec3 Wr = W - 2. * dot(N,W) * N;
+            vec3 Vr = P + .001 * Wr;
+
+            float tMin = 1000.;
+            for (int i = 0 ; i < ` + NS + ` ; i++) {
+               vec4 result = rayCube(Vr, Wr, uSG[i]);
+               float t = result.w;
+               if (t >= 0. && t < tMin) {
+                  tMin = t;
+
+                  // If reflected ray hits a sphere, compute shading for that sphere.
+
+                  vec3 P = Vr + t * Wr;
+                  vec3 N = result.xyz;
+
+                  cr = uSA[i];
+                  for (int j = 0 ; j < ` + NL + ` ; j++) {
+                     vec3 L = uLG[j];
+                     vec3 R = 2. * dot(N,L) * N - L;
+                     cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+                         + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+                  }
+               }
+            }
+
+            c += .25 * cr;
+
+            // Do gamma color correction
+
+            fragColor = vec4(sqrt(c), 1.);
+         }
+      }
+   }`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+
+      // Send current time to fragment shader
+
+      let time = Date.now() / 1000 - startTime;
+      setUniform('1f', 'uTime', time);
+
+      // Send spheres data to fragment shader
+
+      let SG = [];
+
+      let SA = [];
+      let SD = [];
+      let SS = [];
+
+      let radius = .5;
+      for (let i = 0 ; i < NS ; i++) {
+         let theta = 2 * Math.PI * i / NS + time / 10;
+         SG.push(radius * Math.sin(2 * theta),
+                 radius * Math.cos(theta),
+                 -2.5 + .3 * Math.sin(theta), .25);
+         let c = [
+            .5 + .5 * Math.sin(2 * i),
+            .5 + .5 * Math.sin(3 * i),
+            .5 + .5 * Math.sin(4 * i),
+         ];
+
+         SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
+         SD.push(c);
+         SS.push(1,1,1,50);
+      }
+
+      setUniform('4fv', 'uSG', SG.flat());
+
+      setUniform('3fv', 'uSA', SA.flat());
+      setUniform('3fv', 'uSD', SD.flat());
+      setUniform('4fv', 'uSS', SS.flat());
+
+      // Send light source directions to fragment shader
+
+      let LG = [[2,1,1], [0,-1,0]];
+
+      // Normalize light source direction vectors
+
+      for (let j = 0 ; j < NL ; j++)
+         LG[j] = normalize(LG[j]);
+      setUniform('3fv', 'uLG', LG.flat());
+
+      // Send light source colors to fragment shader
+
+      let LC = [[.5,.75,1], [.5,.2,.1]];
+      setUniform('3fv', 'uLC', LC.flat());
+   }
+
+}
+
+gl_start(canvas, new Scene());
+</script>

@@ -1,0 +1,552 @@
+<body bgcolor=#000000>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl.js></script>
+<script>
+
+// Track the user's cursor
+
+let r = canvas.getBoundingClientRect(), cursor = [0,0,0];    
+let setCursor = (e, z) => cursor = [ (e.clientX - r.left) / canvas.width * 2 - 1,
+                                     1 - (e.clientY - r.top) / canvas.height * 2,
+                                     z ?? cursor[2] ];
+canvas.onmousedown = e => setCursor(e, 1);
+canvas.onmousemove = e => setCursor(e,  );
+canvas.onmouseup   = e => setCursor(e, 0);
+
+// Convenient vector functions
+
+let normalize = v => {
+   let s = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+   return [ v[0] / s, v[1] / s, v[2] / s ];
+}
+
+// Define a Matrix object
+
+let Matrix = function() {
+   let m;
+   let xyz = (x,y,z) => x === undefined ? [1,1,1] : Array.isArray(x) ? x : [x, y ?? x, z ?? x];
+   let mxm = (a, b) => a.map((A,n) => a[n&3]*b[n&12] + a[n&3|4]*b[n&12|1] + a[n&3|8]*b[n&12|2] + a[n&3|12]*b[n&12|3]);
+   let C = t => Math.cos(t), S = t => Math.sin(t);
+
+   this.get = () => m;
+   this.identity = ()    => m = [ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 ];
+   this.inverse = () => {
+      let co = (c, r) => {
+         let s = (i, j) => m[c+i & 3 | (r+j & 3) << 2];
+         return (c+r & 1 ? -1 : 1) * ( (s(1,1) * (s(2,2) * s(3,3) - s(3,2) * s(2,3)))
+                                     - (s(2,1) * (s(1,2) * s(3,3) - s(3,2) * s(1,3)))
+                                     + (s(3,1) * (s(1,2) * s(2,3) - s(2,2) * s(1,3))) );
+      }
+      let d = [], e = 0;
+      for (let n = 0 ; n < 16 ; n++) d.push(co(n >> 2, n & 3));
+      for (let n = 0 ; n <  4 ; n++) e += m[n] * d[n << 2];
+      for (let n = 0 ; n < 16 ; n++) m[n] = d[n] / e;
+   }
+   this.move  = (x,y,z)  => { [x,y,z] = xyz(x,y,z); m = mxm(m, [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); }
+   this.perspective = fl => m = mxm(m, [1,0,0,0, 0,1,0,0, 0,0,1,-1/fl, 0,0,0,1]);
+   this.scale = (x,y,z)  => { [x,y,z] = xyz(x,y,z); m = mxm(m, [x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]); }
+   this.turnX = t        => m = mxm(m, [1,0,0,0, 0,C(t),S(t),0, 0,-S(t),C(t),0, 0,0,0,1]);
+   this.turnY = t        => m = mxm(m, [C(t),0,-S(t),0, 0,1,0,0, S(t),0,C(t),0, 0,0,0,1]);
+   this.turnZ = t        => m = mxm(m, [C(t),S(t),0,0, -mS(t),C(t),0,0, 0,0,1,0, 0,0,0,1]);
+}
+
+// Declare number of spheres and number of light sources
+
+const NS = 5;
+const NL = 2;
+
+function Scene() {
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   // All uniforms (data values are sent from CPU)
+
+   uniform float uTime;
+   uniform vec3 uCursor;
+   uniform mat4 uMF;
+   uniform mat4 uMI;
+
+   uniform vec3 uSA[` + NS + `];
+   uniform vec3 uSD[` + NS + `];
+   uniform vec4 uSS[` + NS + `];
+   uniform mat4 uSM[` + NS + `];
+
+   uniform vec3 uLG[` + NL + `];
+   uniform vec3 uLC[` + NL + `];
+
+   uniform float uTransparency[` + NS + `];
+   uniform float uIndexOfRefraction[` + NS + `];
+
+   in  vec3 vPos;
+   out vec4 fragColor;
+
+   // Focal length of the camera
+
+   float fl = 3.;
+
+   float s = sin(.5), c = cos(.5);
+
+   mat4 MF = mat4(.8,.6,0,0,
+                 -.6,.8,0,0,
+		   0,0,1,0,
+		   0,0,0,1);
+
+   mat4 MI = mat4(.8,-.6,0,0,
+                  .6,.8,0,0,
+		  0,0,1,0,
+		  0,0,0,1);
+
+   float rayPlane(vec3 V, vec3 W, vec4 S) {
+      return -dot(vec4(V,1.),S) / dot(vec4(W,0.),S);
+   }
+
+   vec4 T0 = vec4(0.,0.,0.,-1000.);
+   vec4 T1 = vec4(0.,0.,0., 1000.);
+
+   void rayFace(vec3 V, vec3 W, vec4 P) {
+       float t = rayPlane(V, W, P);
+       // Case 2: If t P dot V > 0, > 0, ray is entering the halfspace from outside
+       // P dot V > 0 = W dot P < 0
+       if (dot(W,P.xyz) < 0. && t > T0.w)
+	  T0 = vec4(P.xyz, t);
+      // Case 3: If P dot V < 0, t > 0, ray is exiting the halfspace from inside
+      // P dot V < 0 = W dot P > 0 
+      if (dot(W,P.xyz) > 0. && t < T1.w)
+	  T1 = vec4(P.xyz, t);
+   }
+
+   vec4 rayCube(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayFace(V, W, vec4(-1,0,0,-1) * MI);
+      rayFace(V, W, vec4( 1,0,0,-1) * MI);
+      rayFace(V, W, vec4(0,-1,0,-1) * MI);
+      rayFace(V, W, vec4(0, 1,0,-1) * MI);
+      rayFace(V, W, vec4(0,0,-1,-1) * MI);
+      rayFace(V, W, vec4(0,0, 1,-1) * MI);
+      return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
+   }
+
+   vec4 rayTetrahedron(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayFace(V, W, vec4( 1, 1, 1,-1) * MI);
+      rayFace(V, W, vec4( 1,-1,-1,-1) * MI);
+      rayFace(V, W, vec4(-1, 1,-1,-1) * MI);
+      rayFace(V, W, vec4(-1,-1, 1,-1) * MI);
+      return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
+   }
+
+   vec4 rayOctahedron(vec3 V, vec3 W, mat4 MI) {
+      T0.w = -1000.;
+      T1.w =  1000.;
+      rayFace(V, W, vec4(-1,-1,-1,-1) * MI);
+      rayFace(V, W, vec4( 1, 1, 1,-1) * MI);
+      rayFace(V, W, vec4( 1,-1,-1,-1) * MI);
+      rayFace(V, W, vec4(-1, 1, 1,-1) * MI);
+      rayFace(V, W, vec4(-1, 1,-1,-1) * MI);
+      rayFace(V, W, vec4( 1,-1, 1,-1) * MI);
+      rayFace(V, W, vec4(-1,-1, 1,-1) * MI);
+      rayFace(V, W, vec4( 1, 1,-1,-1) * MI);
+      return T0.w < T1.w ? vec4(normalize(T0.xyz),T0.w) : vec4(0,0,0,-1);
+   }
+
+   vec2 solveQuadratic(vec3 V, vec3 W, mat4 S) {
+      // At^2 + Bt + C = 0
+      // Gather the mat4 into the ten coefficients used in notes.html.
+      float a = S[0].x;
+      float b = S[0].y + S[1].x;
+      float c = S[0].z + S[2].x;
+      float d = S[0].w + S[3].x;
+      float e = S[1].y;
+      float f = S[1].z + S[2].y;
+      float g = S[1].w + S[3].y;
+      float h = S[2].z;
+      float i = S[2].w + S[3].z;
+      float j = S[3].w;
+      float A = a * W.x * W.x + b * W.x * W.y + c * W.x * W.z +
+                  e * W.y * W.y + f * W.y * W.z +
+                            h * W.z * W.z;
+      float B = 2. * (a * V.x * W.x) + b * (V.x * W.y + V.y * W.x) + c * (V.x * W.z + V.z * W.x) + d * W.x +
+                2. * (e * V.y * W.y) + f * (V.y * W.z + V.z * W.y) + g * W.y +
+                2. * (h * V.z * W.z) + i * W.z;
+      float C = a * V.x * V.x + b * V.x * V.y + c * V.x * V.z + d * V.x +
+                e * V.y * V.y + f * V.y * V.z + g * V.y +
+                h * V.z * V.z + i * V.z +
+                j;
+
+      const float EPS = .00001;
+      const float INF = 1000000.;
+
+      // If A is zero, the ray equation is linear or constant.
+      if (abs(A) < EPS) {
+         if (abs(B) < EPS)
+            return C <= 0. ? vec2(-INF, INF) : vec2(INF, -INF);
+
+         float t = -C / B;
+         return B > 0. ? vec2(-INF, t) : vec2(t, INF);
+      }
+
+      // solve quadratic formula 
+      float discriminant = B * B - 4. * A * C;
+      if (discriminant < 0.) return vec2(INF, -INF); // no intersection
+      // if discriminant > 0, there are 2 intersections possible
+      float t0 = (-B - sqrt(discriminant)) / (2. * A);
+      float t1 = (-B + sqrt(discriminant)) / (2. * A);
+      
+      return vec2(min(t0, t1), max(t0, t1)); // (tEnter, tExit), quadratic has 2 solution bcs it enters in and out
+   }
+
+   mat4 slabX = mat4(1.,0.,0.,0., 0.,0.,0.,0., 0.,0.,0.,0., 0.,0.,0.,-1.);
+   mat4 slabY = mat4(0.,0.,0.,0., 0.,1.,0.,0., 0.,0.,0.,0., 0.,0.,0.,-1.);
+   mat4 slabZ = mat4(0.,0.,0.,0., 0.,0.,0.,0., 0.,0.,1.,0., 0.,0.,0.,-1.);
+   mat4 tubeXMat = mat4(0.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,-1.);
+   mat4 tubeYMat = mat4(1.,0.,0.,0., 0.,0.,0.,0., 0.,0.,1.,0., 0.,0.,0.,-1.);
+   mat4 tubeZMat = mat4(1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,0.,0., 0.,0.,0.,-1.);
+   // Infinite unit double cone: x^2 + y^2 - z^2 <= 0.
+   mat4 coneMat = mat4(1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,-1.,0., 0.,0.,0.,0.);
+
+   vec3 computeNormal(vec3 P, mat4 S) {
+      // Gather the same coefficients used in solveQuadratic.
+      float a = S[0].x;
+      float b = S[0].y + S[1].x;
+      float c = S[0].z + S[2].x;
+      float d = S[0].w + S[3].x;
+      float e = S[1].y;
+      float f = S[1].z + S[2].y;
+      float g = S[1].w + S[3].y;
+      float h = S[2].z;
+      float i = S[2].w + S[3].z;
+
+      // Gradient from notes.html.
+      return normalize(vec3(
+         2. * a * P.x + b * P.y + c * P.z + d,
+              b * P.x + 2. * e * P.y + f * P.z + g,
+              c * P.x + f * P.y + 2. * h * P.z + i
+      ));
+   }
+
+   // returns surface normal + t 
+   vec4 rayTube(vec3 V, vec3 W, mat4 MI, mat4 slabOption, mat4 tubeOption) {
+      // solve the slabs as boundary on ? axis
+      mat4 slabS = transpose(MI) * slabOption * MI;
+      vec2 tSlab = solveQuadratic(V, W, slabS);
+      
+      // solve infinite infinite cylinder equation 
+      mat4 tubeS = transpose(MI) * tubeOption * MI;
+      vec2 tTube = solveQuadratic(V, W, tubeS);
+
+      // get the N for both the Enter and Exit slab
+      vec3 slabNEnter = computeNormal(V + tSlab.x * W, slabS);
+      vec3 slabNExit = computeNormal(V + tSlab.y * W, slabS);
+
+      vec3 tubeNEnter = computeNormal(V + tTube.x * W, tubeS);
+      vec3 tubeNExit = computeNormal(V + tTube.y * W, tubeS);
+
+      vec3 enterNormal = vec3(0.);
+      vec3 exitNormal = vec3(0.);
+
+      // intersect tSlab with tTube
+      // find valid range that cover both the tube & the slab
+      // find the max of tEnter comparing from tSlab.x & tTube.x
+      float tEnter = max(tSlab.x, tTube.x);
+
+      // find the min of tExit comparing from tSlab.y & tTube.y
+      float tExit = min(tSlab.y, tTube.y);
+
+      // Case 1: no overlap, ray misses the tube
+      // the exit t is shorter than enter t, or the tExit is happening before the ray starting point
+      if (tEnter > tExit || tExit < 0.) {
+         return vec4(0., 0., 0., -1.);
+      }
+
+      //Case 2:
+      // if ray origin starts outside the tube, return enter point
+      // select the normal for the entering point
+      if (tEnter > 0.) {
+         // 2a. slab enters first
+         if (tSlab.x > tTube.x) {
+            return vec4(slabNEnter, tSlab.x);
+         }
+         // 2b. tube enters first
+         else {
+            return vec4(tubeNEnter, tTube.x);
+         }
+      }
+
+      //Case 3:
+      // if ray origin starts inside the tube, return exit point
+      // select the normal for the exiting point
+      if (tEnter <= 0. && tExit >= 0.) {
+         // 3a. slab exits first
+         if (tSlab.y < tTube.y) {
+            return vec4(slabNExit, tSlab.y);
+         }
+         // 3b. tube exits first
+         else {
+            return vec4(tubeNExit, tTube.y);
+         }
+      }
+
+   } 
+
+   
+   const int MAX_COMPONENTS = 10; // arbitrary number
+
+   struct Shape {
+      mat4 components[MAX_COMPONENTS];
+      int numComponents;
+   };
+
+   const int CYLINDER_X = 0;
+   const int CYLINDER_Y = 1;
+   const int CYLINDER_Z = 2;
+   const int CONE = 3;
+   
+   Shape createShapeMatrix(int shapeType) {
+      Shape shape;   
+      shape.numComponents = 0;
+      if (shapeType == CYLINDER_X) {
+         shape.components[0] = tubeXMat;
+         shape.components[1] = slabX;
+         shape.numComponents = 2;
+      }
+
+      if (shapeType == CONE) {
+         shape.components[0] = coneMat;
+         shape.components[1] = slabZ;
+         shape.numComponents = 1;
+      }
+      return shape;
+   }
+
+   vec4 rayShape(vec3 V, vec3 W, mat4 MI, int shapeType) {
+      Shape S = createShapeMatrix(shapeType);
+
+      // the last index of S is the number of components that make it up
+      float tMin = -1000.;
+      float tMax = 1000.;
+      vec3 frontSurfaceNormal = vec3(0.);
+      vec3 rearSurfaceNormal = vec3(0.);
+
+      // solve the slabs as boundary on ? axis
+      // for each shape matrix (S), 
+      for (int i = 0; i < S.numComponents; i++) {
+         // do the inverse transform
+         mat4 inversedS = transpose(MI) * S.components[i] * MI;
+
+         // solve the quadratic equation for the shape
+         vec2 tShape = solveQuadratic(V, W, inversedS);
+
+         float tEnter = tShape.x;
+         float tExit = tShape.y;
+
+         // get the N for both the Enter and Exit shape
+         vec3 shapeNEnter = computeNormal(V + tEnter * W, inversedS);
+         vec3 shapeNExit = computeNormal(V + tExit * W, inversedS);
+
+         // intersect all of the shapes
+         // find valid range that cover all of the shapes
+         // find the max of tEnter comparing from all shapes
+         if (tEnter > tMin) {
+            tMin = tEnter;
+            frontSurfaceNormal = shapeNEnter;
+         }
+
+         // find the min of tExit comparing from all shapes
+         if (tExit < tMax) {
+            tMax = tExit;
+            rearSurfaceNormal = shapeNExit;
+         }
+      }
+      
+      // tMin = t enter
+      // tMax = t exit
+
+      // Case 1: no overlap, ray misses the tube
+      // it enters after the exit point, or it exits before the ray origins starts
+      if (tMin > tMax || tMax < 0.) return (vec4(0., 0., 0., -1.));
+
+      // Case 2: ray starts before the t enter, return the t enter
+      if (tMin >= 0.) return vec4(frontSurfaceNormal, tMin);
+
+      // Case 3: ray starts insid the shape, return the t exit
+      return vec4(rearSurfaceNormal, tMax);
+   } 
+
+
+   void main() {
+
+      fragColor = vec4(0.);
+
+      // Define the ray from the eye to this pixel
+
+      vec3 V = vec3(0.);
+      vec3 W = normalize(vec3(vPos.xy, -fl));
+
+      // Find the nearest sphere along the ray
+
+      float tMin = 1000.;
+      for (int i = 0 ; i < ` + NS + ` ; i++) {
+         vec4 T = rayShape(V, W, uSM[i], CYLINDER_X);
+         if (T.w >= 0. && T.w < tMin) {
+
+	    tMin = T.w;
+
+            fragColor = vec4(1.);
+
+            // Find the point on the sphere surface
+
+	    vec3 P = V + tMin * W;
+
+	    // Find the surface normal
+
+            vec3 N = T.xyz;
+
+	    // Ambient component of lighting
+
+	    vec3 c = uSA[i];
+
+	    // Add diffuse and specular components from every light source
+
+	    for (int j = 0 ; j < ` + NL + ` ; j++) {
+
+	       vec3 L = uLG[j];
+	       vec3 R = 2. * dot(N,L) * N - L;
+
+	       vec3 cj = .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+	               + pow(max(0., dot(-W,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+
+               // See whether this point is in shadow from this light source.
+
+               vec3 Ws = L;
+               vec3 Vs = P + .001 * L;
+
+               for (int i = 0 ; i < ` + NS + ` ; i++)
+	          if (rayShape(Vs, Ws, uSM[i], CYLINDER_X).w > 0.)
+		     cj = vec3(0.);
+
+               c += cj;
+            }
+
+	    // Add reflection
+
+	    vec3 cr = vec3(0.);
+
+	    vec3 Wr = W - 2. * dot(N,W) * N;
+	    vec3 Vr = P + .001 * Wr;
+
+            float tMin = 1000.;
+            for (int i = 0 ; i < ` + NS + ` ; i++) {
+	       vec4 T = rayShape(Vr, Wr, uSM[i], CYLINDER_X);
+	       if (T.w >= 0. && T.w < tMin) {
+	          tMin = T.w;
+
+		  vec3 P = Vr + tMin * Wr;
+		  vec3 N = T.xyz;
+
+		  cr = uSA[i];
+	          for (int j = 0 ; j < ` + NL + ` ; j++) {
+	             vec3 L = uLG[j];
+	             vec3 R = 2. * dot(N,L) * N - L;
+		     cr += .8 * max(0., dot(N, L)) * uSD[i] * uLC[j]
+	                + pow(max(0., dot(-Wr,R)), uSS[i].a) * uSS[i].rgb * uLC[j];
+	          }
+               }
+	    }
+
+	    c += .25 * cr;
+
+	    if (length(vPos.xy - uCursor.xy) < .03)
+	       c = vec3(0);
+
+            // Do gamma color correction
+
+	    fragColor = vec4(sqrt(c), 1.);
+         }
+      }
+   }`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+
+      // Send current time to fragment shader
+
+      let time = Date.now() / 1000 - startTime;
+      setUniform('1f', 'uTime', time);
+      setUniform('3fv', 'uCursor', cursor);
+
+      // Send spheres data to fragment shader
+
+      let SA = [];
+      let SD = [];
+      let SS = [];
+      let transparencies = [.5, .5, .5, .5, .5];
+      let indexOfRefractions = [1.5, 1.5, 1.5, 1.5, 1.5];
+
+      let radius = .5;
+      for (let i = 0 ; i < NS ; i++) {
+         let theta = 2 * Math.PI * i / NS + time / 10;
+         let c = [
+	   .5 + .5 * Math.sin(2 * i),
+	   .5 + .5 * Math.sin(3 * i),
+	   .5 + .5 * Math.sin(4 * i),
+	 ];
+
+	 SA.push([.2 * c[0], .2 * c[1], .2 * c[2]]);
+	 SD.push(c);
+	 SS.push(1,1,1,50);
+      }
+
+      setUniform('3fv', 'uSA', SA.flat());
+      setUniform('3fv', 'uSD', SD.flat());
+      setUniform('4fv', 'uSS', SS.flat());
+      setUniform('1fv', 'uTransparency', transparencies.slice(0, NS));
+      setUniform('1fv', 'uIndexOfRefraction', indexOfRefractions.slice(0, NS));
+
+      // Sen light source directions to fragment shader
+
+      let LG = [[2,1,1], [0,-1,0]];
+
+      // Normalize light source direction vectors
+
+      for (let j = 0 ; j < NL ; j++)
+         LG[j] = normalize(LG[j]);
+      setUniform('3fv', 'uLG', LG.flat());
+
+      // Send light source colors to fragment shader
+
+      let LC = [[.5,.75,1], [.5,.2,.1]];
+      setUniform('3fv', 'uLC', LC.flat());
+
+      // Send geometry data to fragment shader
+
+      let SM = [];
+      let m = new Matrix();
+      for (let i = 0 ; i < NS ; i++) {
+         m.identity();
+	 m.move(.3 * (i-2), 0, -3);
+   //  m.turnY(180);
+    if (i == 1) m.turnX(90);
+	 m.turnX(time + i);
+	 m.turnY(time + i);
+	 m.scale(.2,.14,.1);
+	 m.inverse();
+	 SM.push(m.get());
+      }
+      setUniform('Matrix4fv', 'uSM', false, SM.flat());
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>

@@ -1,0 +1,191 @@
+<center><canvas id=canvas width=1200 height=1200></canvas>
+<script src=library.js></script>
+<script src=table.js></script>
+<script src=volumeMesh.js></script>
+<script src=webgl4.js></script>
+<script>
+function Scene() {
+
+   let white = { ambient: [.2,.2,.2], diffuse: [.6,.6,.6], specular: [.1,.1,.1, 2] };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vApos, vPos, vNor, vCol;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+
+   const int NB = 32;
+   uniform int uNBlobs;
+   uniform mat4 uBI[NB], uBO[NB], uBM[NB], uBN[NB];
+   uniform vec3 uBC[NB];
+   float blob(vec4 p) { return 1. - p.x*p.x - p.y*p.y - p.z*p.z; }
+
+   void main() {
+      vec4 pos = vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 1.);
+      vec4 col = vec4(1.);
+
+      if (uNBlobs > 0) {
+         vec4 p = vec4(0.);
+         vec4 n = vec4(0.);
+         vec4 c = vec4(0.);
+         for (int i = 0 ; i < NB ; i++) {
+            if (i >= uNBlobs)
+               break;
+            float bo = blob(uBO[i] * .5 * pos);
+            if (bo > 0.) {
+               float bi = blob(uBI[i] * .5 * pos);
+               float t = bo / (bo - bi);
+               p += t * t * (uBM[i] * pos);
+               n += t * t * (nor * uBN[i]);
+               c += t * t * vec4(uBC[i], 1.);
+            }
+         }
+         pos = p / p.w;
+         nor = n / n.w;
+         col = c / c.w;
+      }
+
+      pos = uMF * pos;
+      nor = nor * uMI;
+
+      vApos = aPos;
+      vPos = pos.xyz;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vCol = col.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vApos, vPos, vNor, vCol;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+   uniform sampler2D uSampler[16];
+   uniform int uTexture;
+   uniform float uSheer;
+   vec3 La = vec3(-.7), Lb = vec3( .7);
+   vec3 W = vec3(0.,0.,-1.);
+
+   void main() {
+      vec4 txtr = vec4(1.);
+      if (uTexture == 0) txtr = texture(uSampler[0], vUV);
+      if (uTexture == 1) txtr = texture(uSampler[1], vUV);
+      if (uTexture == 2) txtr = texture(uSampler[2], vUV);
+      if (uTexture == 3) txtr = texture(uSampler[3], vUV);
+
+      float c = .5 + noise(100. * vApos);
+
+      vec3 N = normalize(vNor);
+      vec3 R = W - 2. * dot(W,N) * N;
+      vec3 color = vCol*uAmbient
+         + (c*vCol*uDiffuse*max(0.,dot(N,La)) + uSpecular.rgb*pow(max(0.,dot(R,La)),uSpecular.a))*.5
+         +  c*vCol*uDiffuse*max(0.,dot(N,Lb)) + uSpecular.rgb*pow(max(0.,dot(R,Lb)),uSpecular.a);
+
+      fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
+   }`;
+
+   let BI = [], BO = [], BM = [], BN = [], BC = [];
+   let blobsAnimate = (M, r=.5) => {
+      if (BI.length == 0) {
+         for (let n in M) {
+            BI[n] = matrixInvert(M[n]);
+            BO[n] = matrixInvert(growBlob(M[n], r));
+         }
+      }
+      for (let n in M) {
+         BM[n] = mxm(M[n], BI[n]);
+         BN[n] = matrixInvert(BM[n]);
+      }
+   }
+   let growBlob = (I, r) => {
+      let O = I.slice();
+      for (let i = 0 ; i < 12 ; i += 4) {
+         let X = I.slice(i,i+3);
+         [O[i],O[i+1],O[i+2]] = scale(X, 1 + r / norm(X));
+      }
+      return O;
+   }
+   let blobs = (x,y,z) => {
+      let S = p => 1 - p[0]*p[0] - p[1]*p[1] - p[2]*p[2];
+      let p = [x,y,z];
+      let t = -1;
+      for (let n = 0 ; n < BI.length ; n++) {
+         let bo = S(mxp(BO[n], p));
+         if (bo > 0) {
+            let bi = S(mxp(BI[n], p));
+            let b = bo / (bo - bi);
+            t += b * b;
+         }
+      }
+      return t;
+   }
+
+   let startTime = Date.now() / 1000, blinkTime = 0, m = new Matrix();
+
+   // RENDER ONE ANIMATION FRAME
+
+   let cache = {};
+
+   this.update = () => {
+
+      let time = Date.now() / 1000 - startTime;
+
+      let shoulderZ = .5 * Math.sin(time);
+      let shoulderY = .5 * Math.sin(2 * time);
+      let elbowZ    = Math.cos(time) - 1;
+      let wristZ    = .7 * (1 - Math.cos(4 * time));
+      let wristY    = .7 * Math.sin(6 * time);
+
+      let nb = 0, B = [[],[],[],[],[]];
+      m.identity()
+       .scale(1.4)
+       .push()
+          .move(.3,0,0)
+          .turnZ(shoulderZ)
+          .turnY(shoulderY)
+          .move(-.15,0,0)
+          .push().scale(.15,.05,.06).copyTo(B[nb++]).pop()
+          .push()
+             .move(-.15,0,0)
+             .turnZ(elbowZ)
+             .move(-.06,0,0)
+             .push().scale(.16,.04,.04).copyTo(B[nb++]).pop()
+             .push()
+                .move(-.17,0,0)
+                .turnZ(wristZ)
+                .turnY(wristY)
+                .move(-.04,0,0)
+                .scale(.06,.03,.05).copyTo(B[nb++])
+             .pop()
+          .pop()
+       .pop();
+      blobsAnimate(B, .1);
+
+      setUniform('1i', 'uNBlobs', nb);
+      setUniform('Matrix4fv', 'uBI', false, BI.flat());
+      setUniform('Matrix4fv', 'uBO', false, BO.flat());
+      setUniform('Matrix4fv', 'uBM', false, BM.flat());
+      setUniform('Matrix4fv', 'uBN', false, BN.flat());
+      setUniform('3fv', 'uBC', [0,.5,1, 0,.5,1, 1,.5,.25]);
+
+      m.push().draw(volumeMesh(blobs, 120, cache), white).pop();
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>
+

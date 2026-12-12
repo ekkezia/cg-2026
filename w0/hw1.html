@@ -1,0 +1,68 @@
+<body bgcolor=black>
+<center><canvas id=canvas width=800 height=800 style="position:absolute;top:0;left:0;"></canvas>
+<script src=webgl.js></script>
+<script>
+
+function Scene() {
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+   in  vec3 vPos;
+   out vec4 fragColor;
+   uniform float uTime;
+
+   void main() {
+      vec3 pink = vec3(1., .5, .8);
+
+      float gradientY = vPos.y * cos(uTime) * .5 +.4;
+      fragColor = vec4(vec3(pink * gradientY), 1.);
+
+      // cube or square
+      // both x and y must be inside radius
+      float w = .1;
+      float h = .4;
+
+      float translateX = .4; // move to the left if (+) and vice versa
+      float translateY = .5;
+      // scale y for diagonal line
+      float scaleX = 1.;
+      float scaleY = 1.8;
+      float steepnessX = .8;
+
+      bool straightLine = (abs(vPos.x + translateX) < w && abs(vPos.y) < h);
+      // diagonal line at top
+      bool diagonalLine2 = (abs((vPos.x + (vPos.y * steepnessX)) * scaleX + .25) < w && abs(vPos.y * scaleY + .3) < h);
+      // diagonal line at bottom
+      bool diagonalLine1 = (abs((vPos.x + (vPos.y * -steepnessX)) * scaleX + .25) < w && abs(vPos.y * scaleY - .3) < h);
+
+      bool isK = straightLine || diagonalLine1 || diagonalLine2;
+
+      // Letter K
+      // big main line on the left
+      if (isK) {
+         float ambient = .2;
+         float intensity = .4;
+         float diffuse = ambient + intensity * max(0., dot(vPos,vec3(0., cos(uTime) * -5., 0.))); 
+         
+         vec3 color = vec3(diffuse)*vec3(pink);
+         fragColor = vec4(color, 1.); 
+      }
+   }`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+      setUniform('1f', 'uTime', Date.now() / 1000 - startTime);
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>

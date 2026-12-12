@@ -1,0 +1,113 @@
+<font face=helvetica>EXAMPLE OF NOISE IN JAVASCRIPT
+<p>
+<input type=range id=stepSlider></input>shape fragment step (t)<br>
+<input type=range id=speedSlider></input>drawing speed<br>
+
+<canvas id=canvas1 width=500 height=500></canvas>
+<script src=letters.js></script>
+<script>
+
+// JAVASCRIPT VERSION OF NOISE FUNCTION (PRODUCES SAME RESULTS AS THE GPU VERSION)
+let noise = (x,y,z) => {
+   let normalize = v => { let s = Math.sqrt(dot(v,v)); return v.map(a => a/s); }
+   let c = Math.cos,floor = Math.floor,dot = (a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+   let r = (x,y,z) => c(5 * (x + 5 * c(5 * (y + 5 * c(5 * (z + 5 * c(5 * x)))))));
+   let s = (x,y,z) => normalize([ r(x,y,z), r(y,z,x), r(z,x,y) ]);
+   let i = floor(x), j = floor(y), k = floor(z), u = x-i, v = y-j, w = z-k;
+   let t = (x,y,z) => dot( s(i+x, j+y, k+z), [u-x, v-y, w-z] );
+   let e = (f,a,b) => a + (b - a) * (f < .5 ? 2*f*f : 2*f*(2-f)-1);
+   return e(w, e(v, e(u, t(0,0,0), t(1,0,0)), e(u, t(0,1,0), t(1,1,0))),
+               e(v, e(u, t(0,0,1), t(1,0,1)), e(u, t(0,1,1), t(1,1,1))));
+}
+
+let ctx = canvas1.getContext('2d');
+ctx.lineWidth = 3;
+
+let write = 'kezia';
+let padding = .5;
+// let gridUnit = 50;
+let gridUnit = Math.floor(canvas1.width / write.length) * .5;
+
+// DEFINE FUNCTIONS TO VARY X AND Y BY CALLING NOISE
+
+let line = (time, t, unit, orientation, shift) => {
+   let a = orientation * Math.PI/2;
+   let x = 250 + shift.x * gridUnit 
+         + 2*noise(time, t * 50, 100.5) * Math.cos(a) 
+         + t *  unit * gridUnit * Math.sin(a);
+   let offsetY = -gridUnit; // to match with p5js
+   let y = offsetY 
+         + 250 + shift.y * gridUnit
+         + 2*noise(time, t * 50, 100.5) * Math.sin(a) 
+         + t * unit * gridUnit * Math.cos(a);
+   return [x, y];
+}
+let circle = (time, t, unit, orientation, shift) => {
+   let cx = 250, cy = 250, r = gridUnit;
+   // the Math.PI*1.5 is just starting point so that it could match my 
+   // p5.js version
+   let offsetAngle = Math.PI*1.5
+   let angle = offsetAngle - (t)*2*Math.PI*unit + orientation * Math.PI/2; 
+   let x = shift.x*gridUnit + cx + r * Math.cos(angle) + 8 * noise(time, t * 20, 200.5);
+   let y = shift.y*gridUnit + cy + r * Math.sin(angle) + 8 * noise(time, t * 20, 200.5);
+   return [x, y];
+}
+
+let shapes = { circle, line };
+
+
+// ANIMATION LOOP
+
+setInterval(() => {
+
+   // USE THE CURRENT TIME
+
+   let time = Date.now() / 1000;
+
+   // CLEAR THE CANVAS
+
+   ctx.fillStyle = '#ffffff';
+   ctx.fillRect(0,0,canvas1.width, canvas1.height);
+
+   // MAKE A TIME-VARYING SCRIBBLE
+
+   ctx.beginPath();
+
+   let speed = speedSlider.value * .05;
+
+   let progress = Math.sin(time * speed);
+   
+   for (let w = 0; w < write.length; w++) {
+      let letter = write[w];
+      let actions = letters[letter];
+      for (let i = 0; i < actions.length; i++) {
+         let action = actions[i];
+         let f = shapes[action.type];      
+         let offsetX = w*2 - write.length + padding;  // centerized + shift each letter 
+         let at = t => f(
+            time, 
+            t, 
+            action.unit, 
+            action.orientation, 
+            { ...action.shift, x: action.shift.x + offsetX } 
+         );
+         
+         let period = 1/actions.length;
+         let start = i * period;
+         let local  = Math.min(1, Math.max(0, (progress - start) / period));   // 0 → 1 inside its own window // ??
+         let tMax = stepSlider.value / 100 * .05;
+         if (local > 0) {
+            ctx.moveTo(...at(0));
+            for (let t = 0; t < local; t += tMax)
+               ctx.lineTo(...at(t));
+            ctx.lineTo(...at(local));       // finish exactly on the end point
+         }
+
+      }
+   }
+
+   ctx.stroke();
+
+}, 30);
+
+</script>

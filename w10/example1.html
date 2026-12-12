@@ -1,0 +1,116 @@
+<center><canvas id=canvas width=1200 height=1200></canvas>
+<script src=library.js></script>
+<script src=table.js></script>
+<script src=volumeMesh.js></script>
+<script src=webgl4.js></script>
+<script src=shape.js></script>
+<script src=alphabets.js></script>
+
+<script>
+function Scene() {
+
+   let whitePlastic = { ambient: [.2,.2,.2], diffuse: [.6,.6,.6], specular: [.1,.1,.1,10] };
+   let redPlastic   = { ambient: [.2,.0,.0], diffuse: [.6,.0,.0], specular: [.1,.1,.1,10] };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+   uniform sampler2D uSampler[16];
+   uniform int uTexture;
+   uniform float uSheer;
+   vec3 La = vec3(-.7), Lb = vec3( .7);
+   vec3 W = vec3(0.,0.,-1.);
+
+   void main() {
+      vec4 txtr = vec4(1.);
+      if (uTexture == 0) txtr = texture(uSampler[0], vUV);
+      if (uTexture == 1) txtr = texture(uSampler[1], vUV);
+      if (uTexture == 2) txtr = texture(uSampler[2], vUV);
+      if (uTexture == 3) txtr = texture(uSampler[3], vUV);
+
+      vec3 N = normalize(vNor);
+      vec3 R = W - 2. * dot(W,N) * N;
+      vec3 color = uAmbient
+         + (uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)) * .5
+         +  uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
+
+      fragColor = vec4(txtr.rgb * sqrt(color), 1. - txtr.r * uSheer);
+   }`;
+
+   this.init = () => loadTexture(0, 'font.png');
+
+   let startTime = Date.now() / 1000, blinkTime = 0, m = new Matrix();
+
+   // RENDER ONE ANIMATION FRAME
+
+let word = "OK";
+let fWord = [];
+   let c = (x,y,z, time = 0) => x*x + y*y + z*z - .175 + noise(8*x,8*y,8*z + time)/10;
+
+for (let i = 0; i < word.length; i++) {
+   let char = word[i];
+   let spacing = 1;
+   let offset = (i - (word.length - 1) / 2) * spacing;
+   fWord.push((x, y, z) => letters[char](x - offset, y, z));
+}
+
+// Combine all functions in fWord into ONE single shape using Math.max
+// (Auto-scales if the word is wider than [-1, 1])
+let scale = Math.min(1, 1.8 / (word.length * 0.85));
+let f = (x, y, z) => Math.max(...fWord.map(fn => fn(x / scale, y / scale, z / scale)));
+
+let wordCache = {};
+
+this.update = () => {
+   let time = Date.now() / 1000 - startTime;
+
+   let xy = (100*cursor[0]>>0) + ',' + (100*cursor[1]>>0);
+   m.push().move(-.9,.8,.5).scale(.03).draw(Shape.text('cursor = ' + xy),whitePlastic,0).pop();
+
+   // button 
+   m.push()
+      // .turnY(time)
+      // .turnX(time / 2)
+      .draw(volumeMesh(f, 45, wordCache), redPlastic)
+    .pop();
+
+   // cursor
+   m.push()
+      .scale(.3)
+      .move(cursor[0], cursor[1], 0)
+      .draw(volumeMesh((x,y,z) => c(x,y,z), 45), whitePlastic)
+      .pop();
+
+};}
+
+gl_start(canvas, new Scene());
+</script>
+

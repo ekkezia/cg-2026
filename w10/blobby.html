@@ -1,0 +1,155 @@
+<script src=graphics.js></script>
+<script src=table.js></script>
+<body><font face=helvetica>
+
+<center><canvas id=blended width=1200 height=1200 onclick=changeMode()></canvas>
+<script>
+/*
+mode 0	Full demo	
+mode 1	T-pose
+mode 2	T-pose ellipsoids
+mode 3	T-pose ellipsoids with noise
+mode 4	T-pose ellipsoids full animation
+*/
+
+window.mode = 0;
+window.changeMode = () => {
+   mode = (mode + 1) % 6;
+   console.log(mode);
+}
+figures.blended = `\
+   let M = new Matrix();
+   blended.render = cg => {
+
+      let Head=0, Neck=1,
+          LUpperArm=2, LLowerArm=3, LHand=4, RUpperArm=5, RLowerArm=6, RHand=7,
+          Chest=8, Belly=9,
+          LUpperLeg=10, LLowerLeg=11, LFoot=12, RUpperLeg=13, RLowerLeg=14, RFoot=15,
+          NParts=16;
+
+      let P = [];
+      for (let j = 0 ; j < NParts ; j++)
+         P.push([]);
+
+      let T = cos(PI * cg.time);
+      let s = .9 + 1.23 * T;
+      let t = .5 + .5 * T;
+      let L = (cg.time/2>>0) % 2 == 0 ? .5 - .5 * T : 0;
+      let R = (cg.time/2>>0) % 2 == 1 ? .5 - .5 * T : 0;
+      let r = 1;
+
+      if (cg.time < .5 || cg.volume_cache && ! cg.volume_cache.isComplete)
+         r = s = t = 0;
+
+      switch (mode) {
+      case 0:
+         r = 0;
+         break;
+      case 1:
+      case 2:
+         r = s = t = L = R = 0;
+         break;
+      case 3:
+         s = t = L = R = 0;
+	 break;
+      case 5:
+         r *= 1.5;
+	 break;
+      }
+
+      let HeadMove = [ .08 * R - .08 * L,0,0 ];
+
+      let NeckTX = r*.2*noise(cg.time,100,0);
+      let NeckTY = r*.2*noise(cg.time,200,0);
+      let NeckTZ = r*.2*noise(cg.time,200,0);
+
+      let LShoulderTY = -s;
+      let LElbowTZ = 1.5*t;
+
+      let RShoulderTY = s;
+      let RElbowTZ = -1.5*t;
+
+      let BellyMove = [ r*.07*noise(cg.time,10,0), .12, r*.07*noise(cg.time, 0,0) ];
+
+      let LHipTX = -L;
+      let LKneeTX = 2*L;
+
+      let RHipTX = -R;
+      let RKneeTX = 2*R;
+
+      M.identity()
+       .move(HeadMove)
+
+       .push().move(0,.38,0).turnZ(NeckTZ)
+                            .turnY(NeckTY)
+                            .turnX(NeckTX)        .push().move(    0, .12 , .01).scale(.11,.13,.11).copyTo(P[Head     ]).pop()
+                                                  .push().move(    0,-.03 ,   0).scale(.03,.04,.03).copyTo(P[Neck     ]).pop()
+       .pop()
+
+       .push().move( .14,.23,0).turnY(LShoulderTY).push().move( .08 ,    0,   0).scale(.12,.05,.05).copyTo(P[LUpperArm]).pop()
+              .move( .20,  0,0).turnZ(LElbowTZ)   .push().move( .08 ,    0,   0).scale(.11,.04,.04).copyTo(P[LLowerArm]).pop()
+              .move( .20,  0,0)                   .push().move( .045,    0,   0).scale(.07,.05,.02).copyTo(P[LHand    ]).pop()
+       .pop()
+
+       .push().move(-.14,.23,0).turnY(RShoulderTY).push().move(-.08 ,    0,   0).scale(.12,.05,.05).copyTo(P[RUpperArm]).pop()
+              .move(-.20,  0,0).turnZ(RElbowTZ)   .push().move(-.08 ,    0,   0).scale(.11,.04,.04).copyTo(P[RLowerArm]).pop()
+              .move(-.20,  0,0)                   .push().move(-.045,    0,   0).scale(.07,.05,.02).copyTo(P[RHand    ]).pop()
+       .pop()
+
+       .push().move(0,.12,0)                      .push().move(    0,    0,   0).scale(.16,.20,.14).copyTo(P[Chest    ]).pop()
+       .pop()
+
+       .move(resize(HeadMove, -.5))
+
+       .push().move(BellyMove)                    .push().move(    0,-.13 , .02).scale(.19,.20,.20).copyTo(P[Belly    ]).pop()
+       .pop()
+
+       .move(resize(HeadMove, -.5))
+
+       .push().move( .10,-.11,0).turnX(LHipTX)    .push().move(    0,-.11 ,   0).scale(.06,.16,.06).copyTo(P[LUpperLeg]).pop()
+              .move(   0,-.25,0).turnX(LKneeTX)   .push().move(    0,-.10 ,-.01).scale(.04,.16,.04).copyTo(P[LLowerLeg]).pop()
+              .move(   0,-.23,0)                  .push().move(    0,-.025, .08).scale(.07,.05,.14).copyTo(P[LFoot    ]).pop()
+       .pop()
+
+       .push().move(-.10,-.11,0).turnX(RHipTX)    .push().move(    0,-.11 ,   0).scale(.06,.16,.06).copyTo(P[RUpperLeg]).pop()
+              .move(   0,-.25,0).turnX(RKneeTX)   .push().move(    0,-.10 ,-.01).scale(.04,.16,.04).copyTo(P[RLowerLeg]).pop()
+              .move(   0,-.23,0)                  .push().move(    0,-.025, .08).scale(.07,.05,.14).copyTo(P[RFoot    ]).pop()
+       .pop();
+
+      cg.blobsAnimate(P, .2);
+
+      cg.turnY(4*cg.x);
+
+      let isBlinking = false;
+      if (cg.time > blinkTime && ! (isBlinking = cg.time < blinkTime + .1))
+         blinkTime = cg.time + 1 + 5 * random();
+
+      if (! isBlinking) {
+         cg.push().xf(P[Head]).move( .55,.1,.75).turnY( .5).turnX(-.2).scale(.30,.30*11/13,.15).color(0, 0,1).ball().pop();
+         cg.push().xf(P[Head]).move(-.55,.1,.75).turnY(-.5).turnX(-.2).scale(.30,.30*11/13,.15).color(0,.5,0).ball().pop();
+      }
+      cg.push().xf(P[Head]).move(  0,-.2,.9 ).scale(.35,.35*11/13,.35).color(1, 0,0).ball().pop();
+
+      switch (mode) {
+      case 0:
+      case 1:
+      case 5:
+         cg.color(.3,.08,.04).isosurface(cg.blobs, 120);
+	 break;
+      case 2:
+      case 3:
+      case 4:
+         cg.color(0,0,0);
+         for (let n = 0 ; n < P.length ; n++)
+	    cg.push().xf(P[n]).ball().pop();
+         cg.shader('opacity = .5;');
+         for (let n = 0 ; n < P.length ; n++)
+	    cg.push().xf(growBlob(P[n], .05)).ball().pop();
+         cg.shader('opacity = 1.;');
+	 break;
+      }
+   }
+   let blinkTime = 0;
+`;
+graphicsStart();
+</script>

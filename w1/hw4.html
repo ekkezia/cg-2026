@@ -1,0 +1,256 @@
+<!-- draw face -->
+<body bgcolor=#00000>
+<center>
+<div style="position:relative;display:inline-block;width:800px;height:800px;">
+<canvas id=canvas width=800 height=800></canvas>
+<video src="imgs/space_odyssey.mov" autoplay muted loop playsinline
+       style="position:absolute;left:24px;bottom:24px;width:260px;max-width:32%;border-radius:8px;"></video>
+</div>
+<script src=webgl.js></script>
+<script>
+
+let NS = 5;
+let NL = 3;
+let blink = 0;
+let lastSecond = -1;
+
+function Scene() {
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos;
+   out vec3 vPos;
+   void main() {
+      gl_Position = vec4(aPos, 1.);
+      vPos = aPos;
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   // All uniforms (data values are sent from CPU)
+
+   uniform float uTime;
+   uniform vec4 uS[` + NS + `];
+   uniform vec3 uSC[` + NS + `];
+   uniform vec3 uL[` + NL + `];
+   uniform vec3 uC[` + NL + `];
+   uniform float uR[` + NS + `];
+   uniform float uBlink;
+   in  vec3 vPos;
+   out vec4 fragColor;
+
+   // Focal length of the camera
+
+   float fl = 4.;
+
+   // sphere or object shall be behind the camera
+   vec4 S = vec4(0., 0., -2.5, .1);
+
+   // A function to trace a ray to a sphere
+
+   float raySphere(vec3 V, vec3 W, vec4 S) {
+      V -= S.xyz; // to normalize the sphere center to (0,0,0)
+      float r = S.w; // S(x,y,z,w)
+      float VW = dot(V, W);
+      float VV = dot(V, V);
+      float d = VW * VW - (VV - r*r);
+      if (d < 0.)
+         return -1.;
+      return -VW - sqrt(d);
+   }
+
+   int blinkAnimationState() {
+      float blinkInterval = 0.5;
+      float cycleTime = mod(uTime, 7.0);
+      float blinkCount = floor(cycleTime / blinkInterval);
+
+      if (blinkCount < 8.) {
+         return 1;
+      } else if (blinkCount >= 8. && blinkCount < 10.) {
+         return 2;
+      } else if (blinkCount >= 10. && blinkCount < 14.) {
+         return 3;
+      }
+      return 4;
+   }
+
+   float blinkAnimation(int blinkAnimationState) {
+      float blinkInterval = 0.5;
+      float time = mod(uTime, 7.0);
+      float PI = 3.14159265358979323846;
+
+      if (blinkAnimationState == 1)
+         return 0.5 + 0.5 * sin(time * (2. * PI) / blinkInterval);
+      else if (blinkAnimationState == 2 || blinkAnimationState == 3)
+         return 1.0;
+      return 0.0;
+   }
+
+   float edgeShrink(int blinkAnimationState, float startingTime) {
+      float speed = .5;
+      float time = mod(uTime, 7.0);
+      if (blinkAnimationState == 3)
+         return clamp((time - startingTime) / speed, 0., 1.);
+      else if (blinkAnimationState == 4)
+         return 1.0;
+      return 0.0;
+   }
+
+   // keyLightAnimate
+      // 1 = blink 8 times
+      // 2 = hold for 2s
+      // 3 = scale down to 0
+      // 4 = off
+
+      void main() {
+      fragColor = vec4(0.);
+
+      // Define the ray from the eye to this pixel
+
+      vec3 V = vec3(0.); // ray start vector -> camera starts at 0, 0, 0
+
+      // fl = focal length
+      // create ray direction from the input xy pixel at a designated focal length 
+      vec3 W = normalize(vec3(vPos.xy, -fl)); // ray direction
+
+      // Find the nearest sphere along the ray
+      float tMin = 1000.;
+      for (int i = 0 ; i < ` + NS + ` ; i++) {
+         float t = raySphere(V, W, uS[i]);
+
+         // Find the point on the sphere surface
+         vec3 P = V + t * W;
+
+         // t >= 0 means the ray hit the sphere in front of the camera.
+         if (t >= 0. && t < tMin) {
+            tMin = t;
+
+            vec3 ambient = vec3(uSC[i]);
+
+            // Find the surface normal
+            vec3 N = normalize(P - uS[i].xyz);
+
+            // Do diffuse shading
+            vec3 c = ambient * .2;
+            for (int j = 1 ; j < ` + NL + ` ; j++) {
+               c += .9  * uR[i] * max(0., dot(N, uL[j])) * uC[j] ;
+            }
+
+	            // special lighting with blinking animation only on key light 0
+	            // define this on uniform later (for now it is hardcoded)
+                  int blState = blinkAnimationState();
+                  float keyLight = blinkAnimation(blState);
+                  float shrink = edgeShrink(blState, 5.);
+                  float centerX = .1;
+	         float edgeX0 = mix(-.1 + -.01, centerX, shrink); // arbitrary number rn, slightly to the right of the left edge of the face
+	            float edgeX1 = mix(1., centerX, shrink); // end of face, or right side of canvas
+	            float edgeY0 = mix(-.1, centerX, shrink); // arbitrary number rn, slightly above the bottom edge of the face
+            	float edgeY1 = mix(1., centerX, shrink); // arbitrary number rn, slightly below the top edge of the face
+               
+                keyLight = keyLight * .5;
+
+               if ( P.x > edgeX0 && P.x < edgeX1 && P.y > edgeY0 && P.y < edgeY1) {
+                  c += keyLight * uR[i] * uC[0] * max(0., dot(N, uL[0]));
+               } else {
+               float feather = .15; // arbitrary number rn, doesnt work
+	               float falloutX = smoothstep(edgeX0, edgeX0 + feather, P.x); // arbitrary number rn
+	               float falloutY = smoothstep(edgeY0, edgeY0 + feather - .2, P.y); // arbitrary number rn
+	               float fallout = falloutX * falloutY;
+		               c +=   keyLight * fallout  * uR[i] * uC[0] * max(0., dot(N, uL[0]));
+	            }
+
+            // Do gamma color correction
+
+            fragColor = vec4(sqrt(c), 1.);
+
+         }
+      }
+
+	      // Find the nearest light source along the ray to visualize the light marker
+	      // light position visualized as sphere
+	      // no need to raytrace, just visualize
+	      // vPos should follow the light mark
+         for (int i = 0 ; i < ` + NL + ` ; i++) {
+            float d = length(vPos.xy - uL[i].xy);
+            float rlMarker = 0.01;
+            if (d < rlMarker) {
+            vec4 c = vec4(1., 0., 0., 1.);
+               fragColor = vec4(sqrt(uC[i]), 1.);
+            }
+         }
+	      
+	}`;
+
+   let startTime = Date.now() / 1000;
+
+   this.update = () => {
+
+      // Send current time to fragment shader
+
+      let time = Date.now() / 1000 - startTime;
+      setUniform('1f', 'uTime', time);
+
+      let S1 = [0. + .004 * Math.sin(time), 0., -2.5, .3]; // face
+      let S2 = [-.1 + .002 * Math.sin(time), 0., -2.2, .05]; // left eye
+      let S3 = [.1 + .002 * Math.sin(time), 0., -2.2, .05]; // right eye
+      let S4 = [-.1 + .001 * Math.sin(time), 0., -2., .01]; // left eye // do not light this sphere
+      let S5 = [.1 + .001 * Math.sin(time), 0., -2., .01]; // right eye // do not light this sphere
+
+      let S = [...S1, ...S2, ...S3, ...S4, ...S5];
+      setUniform('4fv', 'uS', S);
+      // Send sphere original colors to fragment shader
+      let color1 = [1., .62, .38]; // face color
+      let color2 = [.9,.9,.9]; // left eye color
+      let color3 = [.9,.9,.9]; // right eye color
+            let color4 = [.01, .01, .01]; // left eye color
+            let color5 = [.01, .01, .01]; // right eye color
+
+      setUniform('3fv', 'uSC', [...color1, ...color2, ...color3, ...color4, ...color5 ]);
+      // send information of how much light is being reflected on a sphere
+      setUniform('1fv', 'uR', [1. , .8, .8, .2, .2]);
+
+      // Sen light source directions to fragment shader
+
+      let L1 = [0,.5,1];
+      let L2 = [2  * Math.sin(time * 2)  -1,-1.,5];
+      let L3 = [2.,-1.,4.];
+      let L = [...L1, ...L2, ...L3];
+
+      // Normalize light source direction vectors
+      for (let i = 0; i < NL; i++) {
+         let x = L[3*i], y = L[3*i+1], z = L[3*i+2];
+         let r = Math.sqrt(x*x + y*y + z*z);
+         L[3*i  ] = x/r;
+         L[3*i+1] = y/r;
+         L[3*i+2] = z/r;
+      }
+      setUniform('3fv', 'uL', L);
+
+      
+      let keyLightAnimate = true;
+
+	      // blinks every half second
+	      let blinkInterval = 0.5;
+	      let currentHalfSecond = Math.floor(time / blinkInterval);
+	      blink = currentHalfSecond % 14;
+	      if (currentHalfSecond != lastSecond) {
+	         lastSecond = currentHalfSecond;
+	         console.log(blink);
+	      } 
+
+      setUniform('1f', 'uBlink', blink);
+      
+
+      // Send light source colors to fragment shader
+      let light1Power = (1.); // light 1 power
+      let light1 = [light1Power, light1Power, light1Power]; // light 1 color (key, right, white)
+      let light2 = [.5, .0, 0.05]; // light 2 color (left red tint)
+      let light3 = [0., 0.5, 0.6]; // light 2 color (left cyan tint)
+      setUniform('3fv', 'uC', [...light1, ...light2, ...light3]);
+      
+   }
+
+}
+
+gl_start(canvas, new Scene());
+</script>

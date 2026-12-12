@@ -1,0 +1,736 @@
+<script src=graphics.js></script>
+<script src=table.js></script>
+<body><font face=helvetica>
+<CENTER><TABLE WIDTH=1200><TR><TD>
+<center>
+
+<hr color=white size=601>
+
+<b><font size=10><big>Implicit surfaces and Marching Cubes</big></font></b><p>
+
+<hr color=white size=601>
+
+<img src=bill_lorensen.jpg width=500>
+<br>
+<font size=8>Bill Lorensen</font>
+
+
+<hr color=white size=601>
+
+<b><font size=10>Rendering 2D Implicit surfaces by Marching Squares</font></b><p>
+
+<hr color=white size=100>
+
+<TABLE>
+
+<TR>
+
+<td valign=top>
+<font size=5>
+Given a function f(x,y), where (x,y) are pixels in an image,
+<i>marching squares</i> is a way to approximate the
+curve along f(x,y) = 0.
+For example, consider this function
+evaluated over the unit square:
+<p>
+<textArea rows=7 cols=45 id=tfb>
+(x,y) => {
+   return 6 / (.1 + (2*x-0.8)*(2*x-0.8)
+                  + (2*y-1.0)*(2*y-1.0)) +
+          1 / (.1 + (2*x-1.6)*(2*x-1.6)
+                  + (2*y-1.0)*(2*y-1.0)) - 16;
+}</textArea>
+<p>
+To the right is a low resolution (10&#215;10)
+rendering of this function.
+We want to know the shape of the curve
+where this function has roots (ie: where <i>f(x,y) = 0</i>),
+without needing
+to evaluate the function at more samples.
+Marching squares shows us
+what such a <i>level-set curve</i> of a
+function looks like.
+<p>
+The key is to
+look at pixels where the sign of
+f at the corners are not all the same.
+If the sign of f differs
+across any edge of a pixel,
+the curve will cut across that edge.
+</td>
+
+<td width=20></td>
+
+<td align=right>
+<canvas id=xy1 width=700 height=620></canvas>
+<br><button id=xy1_src>source code</button>
+</td>
+
+<script>
+window.msp2 = [0,0];
+
+window.f = (x, y) => {
+  return 6 / (.1 + (2*x-0.8)*(2*x-0.8)
+                 + (2*y-1.0)*(2*y-1.0)) +
+         1 / (.1 + (2*x-1.6)*(2*x-1.6)
+	         + (2*y-1.0)*(2*y-1.0)) - 16;
+}
+tfb.style.font="20px courier";
+tfb.last_good_value = tfb.value.slice();
+
+tfb.addEventListener('keyup', e => {
+   eval("f = " + tfb.value);
+   try {
+      f();
+   }
+   catch (e) {
+      eval("f = " + tfb.last_good_value);
+      return;
+   }
+   tfb.last_good_value = tfb.value;
+});
+
+figures.xy1 = `
+   xy1.diagram = cg => {
+      let N = 10, d = .8 / N;
+      for (let i = 0 ; i <= N ; i++)
+      for (let j = 0 ; j <= N ; j++) {
+         let u = .1 + .8 * i / N;
+         let v = .1 + .8 * j / N;
+         let x = 2*u-1;
+         let y = 2*v-1;
+         let t = f(u, v);
+         cg.color(t > 0 ? [0,0,1] : [1,0,0])
+           .fillRect([x - .02, y - .02], [x + .02, y + .02]);
+	 if (x >= cg.x-2/25 && x < cg.x+2/25 &&
+	     y >= cg.y-2/25 && y < cg.y+1/25) {
+            cg.uv = [u,v];
+            cg.color(0,0,0)
+              .drawRect([x - .06, y - .06], [x + .06, y + .06])
+              .textHeight(.06)
+              .text(('' + t).substring(0,4), [x, y], .5, -1.7);
+	 }
+      }
+
+      cg.color(0,0,0).lineWidth(.001);
+      for (let i = 0 ; i <= N ; i++) {
+         let u = 1.6 * i / N - .8;
+         cg.line([u, -.8], [u, .8])
+           .line([-.8, u], [.8, u]);
+      }
+
+      cg.lineWidth(.003);
+      for (let i = 0 ; i < N ; i++)
+      for (let j = 0 ; j < N ; j++) {
+         let u = .1 + i * d,
+             v = .1 + j * d,
+             F = [f(u,v), f(u+d,v), f(u,v+d), f(u+d,v+d)],
+             m = mst[ F[0]>0 | (F[1]>0)<<1 | (F[2]>0)<<2 | (F[3]>0)<<3 ];
+         if (m.length > 0) {
+            let x = 2 * u - 1,
+                y = 2 * v - 1,
+                s = 2 * d,
+                p = [[x,y],[x+s,y],[x,y+s],[x+s,y+s]];
+            for (let k = 0 ; k < m.length ; k += 4) {
+               let a0 = F[m[k  ]], b0 = F[m[k+1]],
+                   a1 = F[m[k+2]], b1 = F[m[k+3]],
+                   t0 = a0 / (a0 - b0),
+                   t1 = a1 / (a1 - b1);
+               cg.line([lerp(p[m[k  ]][0], p[m[k+1]][0], t0),
+                        lerp(p[m[k  ]][1], p[m[k+1]][1], t0)],
+                       [lerp(p[m[k+2]][0], p[m[k+3]][0], t1),
+                        lerp(p[m[k+2]][1], p[m[k+3]][1], t1)]);
+            }
+         }
+      }
+   }
+`;
+window.mst = [[],[0,1,0,2],[0,1,1,3],[0,2,1,3],
+              [0,2,2,3],[0,1,2,3],[0,1,0,2,1,3,2,3],[1,3,2,3],
+              [1,3,2,3],[0,1,0,2,1,3,2,3],[0,1,2,3],[0,2,2,3],
+              [0,2,1,3],[0,1,1,3],[0,1,0,2],[]];
+</script>
+
+</TABLE>
+
+<hr color=white size=601>
+
+<b><font size=10>Where does the curve cut across any edge?</font></b>
+
+<hr color=white size=100>
+
+<table><tr>
+<td valign=top>
+<font size=5>
+<p>
+
+Given a value of A at corner a, and
+a value of B at adjoining corner b,
+we can compute the proportional distance t of the transition point along the edge [a,b]
+by observing, by similar triangles:<p>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<font color=#0080ff>t</font>/A = <font color=#0080ff>(1-t)</font>/-B<br>
+<font color=#8090a0>
+&rarr;<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;-Bt = (1-t)A<br>
+&rarr;<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;-Bt = A - tA<br>
+&rarr;<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(A-B)t = A<br>
+&rarr;<br>
+</font>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<font color=#0080ff>t</font> = A / (A-B)<br>
+<p>
+</td>
+<td width=20></td>
+
+<td align=right>
+<canvas id=interpolate width=700 height=600 tabindex=1></canvas>
+<br><button id=interpolate_src>source code</button>
+</td>
+</tr></table>
+
+<script>
+figures.interpolate = `
+   interpolate.diagram = cg => {
+      let r = 2 / 16;
+      let x1 = -.5, x2 = .5;
+
+      let u = .5 + .5 * cg.x;
+
+      let A = 2/6 * u, B = -2/6 * (1-u);
+
+      let t = A / (A-B);
+
+      cg.lineWidth(.006)
+        .color(0,0,0)
+        .line([-1,0], [1,0])
+        .line([x1, 0], [x1, A])
+        .line([x1, A], [x2, B])
+        .line([x2, 0], [x2, B])
+        .textHeight(.08)
+        .text("A", [x1, A], .5, 1.5)
+        .text("B", [x2, B], .5,-0.3);
+
+      let x = lerp(x1,x2,t);
+
+      cg.text("  = A/(A-B)", [x, .5], .5,1.5)
+        .color(0,.5,1)
+        .text("t          ", [x, .5], .5,1.5)
+        .text("t"  , [lerp(x1,x,.5), 0], .5,-.3)
+        .text("1-t", [lerp(x,x2,.5), 0], .5,1.5)
+
+        .line([x,.5], [x,0]);
+   }
+`;
+
+</script>
+
+<hr color=white size=601>
+
+<b><font size=10>There are sixteen possible cases</font></b>
+
+<hr color=white size=100>
+
+<table><tr>
+<td valign=top>
+<font size=5>
+
+<p>
+
+For each corner, either f&lt;0 or f&ge;0.
+
+<p>
+
+Consider the case
+where f at the  left corner (i,j) of a pixel
+is positive, but is negative at the other three corners of the pixel.
+<p>
+In this case, there is a transition point p along the top edge --
+between (i,j) and (i+1,j).
+
+<p>
+
+There is also another transition
+point q along the left edge --
+between (i,j) and (i,j+1).
+
+<p>
+
+Within this pixel, we can approximate the f(x,y)==0 curve
+by the line segment [p,q].
+
+<p>
+<b>For any pixel, we need to do three things:</b>
+<ol>
+<li>Figure out which edges, if any, of the pixel contain transition points.
+<p>
+<li>Compute the locations of these points.
+<p>
+<li>Draw line segments between transition points, to approximate pieces of the curve.
+</ol>
+<p>
+
+</td>
+<td width=20></td>
+
+<td align=right>
+<canvas id=marchingsquares width=700 height=700 tabindex=1></canvas>
+<br><button id=marchingsquares_src>source code</button>
+</td>
+</tr></table>
+
+<script>
+figures.marchingsquares = `
+   marchingsquares.diagram = cg => {
+      let r = 2 / 16, s = 2 * .025;
+      let x, y, row, col;
+
+      let edge = (a, b, c, d) => {
+         cg.line([x+a,y-b], [x+c,y-d]);
+
+         if (row == R && col == C) {
+            cg.textHeight(.03)
+              .text("p", [x+a,y-b], .5-.9*a/r, .7-.9*b/r)
+              .text("q", [x+c,y-d], .5-.9*c/r, .7-.9*d/r);
+         }
+      }
+
+      let label = (sgn, x, y) => {
+         cg.color(sgn < 0 ? [1,.8,.8] : [.8,.9,1])
+           .fillOval([x - s*.9, y - s*.9],
+                     [x + s*.9, y + s*.9])
+           .color(0,0,0)
+           .drawOval([x - s, y - s], [x + s, y + s])
+           .textHeight(.05)
+           .text(sgn < 0 ? "-" : "+", [x, y], .5, .7);
+      }
+
+      let C = floor(4 * (.5+.5*cg.x));
+      let R = floor(4 * (.5-.5*cg.y));
+
+      let m2x = (i,j) => i%2!=j%2 ? 0 : i%2==0 ? -r : r;
+      let m2y = (i,j) => m2x(floor(i/2), floor(j/2));
+
+      for (row = 0 ; row < 4 ; row++)
+      for (col = 0 ; col < 4 ; col++) {
+         x = (col + .5) / 4 * 2 - 1;
+         y = 1 - (row + .5) / 4 * 2;
+         let a = col % 2 == 0 ? -1 : 1;
+         let b = col % 4 <  2 ? -1 : 1;
+         let c = row % 2 == 0 ? -1 : 1;
+         let d = row % 4 <  2 ? -1 : 1;
+         cg.color(0,0,0)
+           .lineWidth(.0014)
+           .drawRect([x - r, y - r], [x + r, y + r]);
+         label(a, x - r, y + r);
+         label(b, x + r, y + r);
+         label(c, x - r, y - r);
+         label(d, x + r, y - r);
+         cg.color(row==R && col==C ? [0,0,0] : [.7,.7,.7])
+           .lineWidth(.01);
+         let m = mst[4*row + col];
+         for (let k = 0 ; k < m.length ; k += 4)
+            edge(m2x(m[k  ],m[k+1]), m2y(m[k  ],m[k+1]),
+                 m2x(m[k+2],m[k+3]), m2y(m[k+2],m[k+3]));
+      }
+   }
+`;
+</script>
+
+<hr color=white size=601>
+
+<b><font size=10>Rendering 3D Implicit surfaces by Marching Cubes</font></b><p>
+
+<hr color=white size=50>
+
+<table><tr>
+<td valign=top>
+<font size=5>
+
+Instead of approximating a closed curve
+where f(x,y)=0
+via small line segments inside square pixels,
+the marching cubes algorithm approximates a closed surface
+where f(x,y,z)=0
+via small triangles inside cubic voxels.
+<p>
+The 1987 Marching Cubes research paper by Lorensen and Cline
+has been cited more than any other computer graphics paper.
+<p>
+Each voxel cube has eight corners, which can be numbered 
+<pre>
+   0 = (x=0,y=0,z=0)
+   ...
+   7 = (x=1,y=1,z=1)
+</pre>
+
+<p>
+
+Because the value of f(x,y,z) at each of these eight corners can be
+either
+<font color=blue>positive</font>
+or
+<font color=red>negative</font>,
+there are 2<sup>8</sup> or 256 cases to consider.
+These are shown in the figure to the right.
+
+<td width=20>
+
+<td align=right>
+<canvas id=marchingcubes width=500 height=500></canvas>
+<br><button id=marchingcubes_src>source code</button>
+</table>
+
+<script>
+window.mcN = 0;
+figures.marchingcubes = `
+   marchingcubes.diagram = cg => {
+      let sgn = (a, b, d) => b == d ? 0 : (a & 1<<d) > 0 ? 1 : -1;
+      let mx = cg.x, my = cg.y;
+
+      cg.turnY(cg.x)
+        .scale(.6)
+        .color(0,0,0)
+	.cube();
+
+      cg.alpha(.4);
+      let t = table[mcN];
+      for (let k = 0 ; k < t.length ; k += 6) {
+         let a = t[k], b = t[k+1], c = t[k+2], d = t[k+3], e = t[k+4], f = t[k+5];
+         let A = [sgn(a, b, 0), sgn(a, b, 1), sgn(a, b, 2)];
+         let B = [sgn(c, d, 0), sgn(c, d, 1), sgn(c, d, 2)];
+         let C = [sgn(e, f, 0), sgn(e, f, 1), sgn(e, f, 2)];
+         cg.color(1,0,0).fillPath([A,B,C])
+           .color(0,0,0).drawPath([A,B,C,A]);
+      }
+      cg.alpha(1);
+   }
+`;
+</script>
+
+<table><tr>
+<td valign=top>
+<font size=5>
+The <a href=table.js>table</a> to the right has 256 entries, one for each case.
+Each entry contains between 0 and 4 triangles -
+the number of triangles that will be produced by the
+marching cube algorithm for a voxel of that type.
+
+<p>
+Each triangle is described by the three edges of the cube
+containing its vertices.
+Each vertex is described by identifying one cube corner
+as well as the orientation of the cube edge that contains that vertex.
+<p>
+
+For example, a particular vertex of a triangle in the table may be
+described by the number sequence 0,1, indicating that this vertex lies on
+edge [0,1] of the cube.
+<p>
+This is the edge that connects
+the <i>x=0 y=0 z=0</i> corner of the cube and the
+<i>x=1 y=0 z=0</i> corner of the cube.
+
+<td width=20>
+
+<td align=right>
+<canvas id=marchingcubesN width=500 height=375></canvas>
+<br><button id=marchingcubesN_src>source code</button>
+</table>
+
+<script>
+figures.marchingcubesN = `
+   marchingcubesN.diagram = cg => {
+      for (let row = 0 ; row < 16 ; row++)
+      for (let col = 0 ; col < 16 ; col++) {
+         let n = 16 * row + col;
+         let x = (col + .5) / 16 * 2 - 1;
+         let y = ((row + .5) / 16 * 2 - 1) * -3 / 4;
+         if (cg.x >= x - 2/32 && cg.x < x + 2/32 &&
+             cg.y >= y - 2/64 && cg.y < y + 2/64)
+           mcN = n;
+         cg.color(n == mcN ? [0,0,0] : [.3,.3,.3])
+           .textHeight(n == mcN ? .06 : .04)
+           .text("" + n, [x, y], .5, .5);
+      }
+   }
+`;
+</script>
+
+<hr color=white size=601>
+
+<b><font size=10>Using Marching Cubes for medical imaging</font></b>
+
+<hr color=white size=100>
+
+<img src=medical_example.png width=1400>
+
+<p>
+<pre>
+<font size=6>&nbsp;One slice of an MRI scan    Processed version of the slice  Marching Cubes reconstruction
+</pre>
+
+<hr color=white size=601>
+
+<b><font size=10>Marching Tetrahedra</font></b>
+
+<hr color=white size=100>
+
+<table><tr>
+<td width=100% valign=top>
+<font size=5>
+<p>
+<b><i>Simpler to code, less efficient, easier to port to the GPU</i></b><p>
+To avoid the big table look-up of Marching Cubes,
+a technique I've used is to split up each voxel
+into six tetrahedra.
+Given the same corner numbering we used for Marching Cubes,
+we can partition the voxel cube
+by "turning on" the binary bits of the numbered corners in
+different orders, giving the six tetrahedra:
+<blockquote>
+<div id=order></div>
+</blockquote>
+Since a tetrahedron has only four edges, there are only
+two non-trivial boundary cases:
+(1) the boundary is a single triangle, or
+(2) the boundary is a four sided shape, which
+can be split into two triangles.
+
+<p>
+This algorithm is less efficient than Marching Cubes,
+because it generally produces more triangles for each boundary cube.  However it requires much less code, and therefore is easier to program, to debug, and to port to a geometry shader to generated triangles on the GPU.
+
+<p>
+<td width=20>
+
+<td valign=top align=right>
+<canvas id=tetrahedra width=450 height=450 tabindex=1></canvas>
+<br><button id=tetrahedra_src>source code</button>
+</table>
+
+<script>
+figures.tetrahedra = `
+   tetrahedra.diagram = cg => {
+      let P = [ [0,1,2], [0,2,1], [2,0,1], [2,1,0], [1,2,0], [1,0,2] ];
+
+      cg.turnY(cg.x)
+        .scale(.6)
+        .color(0,0,0)
+        .lineWidth(.005)
+        .cube();
+
+      cg.textHeight(.07);
+      for (let i = 0 ; i <= 1 ; i++)
+      for (let j = 0 ; j <= 1 ; j++)
+      for (let k = 0 ; k <= 1 ; k++)
+         cg.push().scale(1.07).text(i+2*j+4*k,[2*i-1,2*j-1,2*k-1],.5,.5).pop();
+
+      let p = (6 + 6 * cg.y >> 0) % 6;
+      let i = P[p][0], j = P[p][1], k = P[p][2];
+      let A = [1,1,1], B = [1,1,1], C = [-1,-1,-1], D = [1,1,1];
+
+      cg.lineWidth(.003);
+      let draw = (a,b,c, d,e,f) => {
+         A[i]=a; A[j]=b, A[k]=c;
+         B[i]=d; B[j]=e, B[k]=f;
+         cg.alpha(.07)
+           .color(1,0,0)
+           .fillPath([A,B,C])
+           .fillPath([A,B,D])
+           .fillPath([A,C,D])
+           .fillPath([B,C,D])
+           .alpha(1)
+           .color(0,0,0)
+	   .line(A,B);
+      }
+      draw(-1,-1,-1, 1,-1,-1);
+      draw( 1,-1,-1, 1, 1,-1);
+      draw( 1, 1,-1, 1, 1, 1);
+      draw(-1,-1,-1, 1, 1,-1);
+      draw(-1,-1,-1, 1, 1, 1);
+      draw( 1,-1,-1, 1, 1, 1);
+
+      let f = q => '<font color=' + (p==q ? 'red' : 'black') + '><b>';
+      order.innerHTML = f(0) + '[0,1,3,7] , ' + f(1) + '[0,1,5,7] , '
+                      + f(2) + '[0,4,5,7] , ' + f(3) + '[0,4,6,7] , '
+                      + f(4) + '[0,2,6,7] , ' + f(5) + '[0,2,3,7] ' ;
+   }
+`;
+</script>
+
+<hr color=white size=601>
+
+<b><font size=10>Creating synthetic shapes by combining blobs</font></b>
+
+<hr color=white size=100>
+
+<table>
+<td valign=top>
+<font size=5>
+One useful special case of implicit surfaces
+is the creation of complex 3D shapes by overlapping
+multiple spherical or ellipsoidal blobs.
+<p>
+Each blob has a positive value within
+some spherical or ellipsoidal region of space.
+<p>
+You can think of each of these blobs as a little island.
+You can define complex shapes by summing up
+multiple blobs.
+<p>
+Then you set a "water level" to be a
+small positive value.
+All of the islands then blend together.
+<p>
+The resulting "coastline" forms a smooth surface.
+<p>
+The figure to the right shows how this works
+in one or two dimension. But the real power
+of this approach happens when it is done in three dimensions.
+<td width=50>
+<td align=right>
+<canvas id=metaball width=390 height=520></canvas>
+<br><button id=metaball_src>source code</button>
+</table>
+<script>
+figures.metaball = `
+   metaball.diagram = cg => {
+      isNoise = false;
+      function mb(r) {
+         r = abs(r);
+         return r < 1/3 ? 1 - 3*r*r : r < 1 ? 1.5*(1-r)*(1-r) : 0;
+      }
+
+      let epsilon = 0.1;
+
+      let s = .5, y0 = .3, dx = 1 / 25;
+      let x0 = cg.x, x1 = 0;
+
+      function x2f(x) { return x / s; }
+      function f2y(f) { return y0 + s * f; }
+
+      function ms(x) { return mb(x2f(x - x0)) + mb(x2f(x - x1)); }
+
+      cg.lineWidth(.013);
+      for (let x = -1 ; x < 1 ; x += dx) {
+         let f00 = x2f(x - x0);
+         let f10 = x2f(x - x1);
+         let f01 = x2f(x - x0 + dx);
+         let f11 = x2f(x - x1 + dx);
+         let m00 = mb(f00);
+         let m10 = mb(f10);
+         let m01 = mb(f01);
+         let m11 = mb(f11);
+
+         cg.color(0,0,0)
+           .line([x   , f2y(m00 + m10)],
+                 [x+dx, f2y(m01 + m11)]);
+
+         cg.color(.7,.7,.7)
+           .line([x, f2y(m00)], [x+dx, f2y(m01)])
+           .line([x, f2y(m10)], [x+dx, f2y(m11)]);
+      }
+
+      cg.color(0,.5,.5)
+        .lineWidth(.006)
+        .line([-1, f2y(0.1)], [1, f2y(0.1)]);
+
+      y0 = -.7;
+      let xx, yy, rr0;
+
+      let r = 0.42;
+
+      let xLo = min(x0-r, x1-r);
+      let xHi = max(x0+r, x1+r);
+
+      function xy2rr(x, y) {
+         let xx = x2f(x);
+         let yy = x2f(y);
+         return xx*xx + yy*yy;
+      }
+
+      for (let x = xLo ; x < xHi ; x += dx)
+      for (let y = y0-r ; y < y0+r ; y += dx) {
+         let rr0 = xy2rr(x - x0, y - y0);
+         let rr1 = xy2rr(x - x1, y - y0);
+
+         if (rr0 > 1.0 && rr1 > 1.0)
+            continue;
+
+         let sum = mb(sqrt(rr0)) + mb(sqrt(rr1));
+
+         if (sum > 0) {
+            let d = sum < 1.5 * epsilon ? dx / 4 : dx;
+
+            for (let xx = x ; xx < x + dx ; xx += d)
+            for (let yy = y ; yy < y + dx ; yy += d) {
+               if (xx > x || yy > y) {
+                  rr0 = xy2rr(xx - x0, yy - y0);
+                  rr1 = xy2rr(xx - x1, yy - y0);
+                  sum = mb(sqrt(rr0)) + mb(sqrt(rr1));
+               }
+               if (sum >= epsilon) {
+                  let c = sum;
+                  c = 1 - c/2;
+                  c = c * c;
+                  c = 1 - .8 * c;
+                  cg.color(0,c,c)
+                    .fillRect([xx,yy],[xx+d,yy+d]);
+                  if (d < dx)
+                     cg.drawRect([xx,yy],[xx+d,yy+d]);
+               }
+            }
+         }
+      }
+      isNoise = true;
+   }
+`;
+</script>
+<hr color=white size=601>
+
+<table><tr>
+<td>
+<font size=5>
+Here is a working example of multiple blobs creating an implicit surface which is regenerated at every animation frame.
+<p>
+The spheres "melt through" each other as they move,
+to form a single smooth implicit surface.
+<p>
+Behind the scenes, the system is continually reevaluating a space filling function
+at discrete locations within a volumetric grid.
+<p>
+It then runs the marching cubes algorithm to generate tiny triangles where the value of
+that function is zero. Those triangles are then rendered
+on the GPU to approximate a smooth surface.
+<p>
+At any moment in the animation, the color at every point on the surface reflects how much
+influence each sphere has on that
+surface point.
+<td>
+<canvas id=blobby width=700 height=700></canvas>
+<br><button id=blobby_src>source code</button>
+</table>
+<script>
+figures.blobby = `\
+   blobby.render = cg => {
+      let s = n => sin(cg.time + n * Math.PI / 3), P = [[],[],[]];
+      M.clear().push().move(-.63+.08*s(1),.4*s(0),0).scale(.2).copyTo(P[0]).pop()
+               .push().move(-.63+.08*s(3),.4*s(2),0).scale(.2).copyTo(P[1]).pop()
+               .push().move(-.63+.08*s(5),.4*s(4),0).scale(.2).copyTo(P[2]).pop();
+      cg.blobsClear()
+	.blobsColors([[1,0,0], [0,1,0], [0,0,1]])   // COLORS
+        .blobsAnimate(P, .2)                        // CREATE IMPLICIT FUNCTION
+	.isosurface(cg.blobs, 50);                  // GENERATE THE SURFACE
+   }
+`;
+</script>
+
+<!===================================================================================>
+
+</TABLE>
+<hr size=400 color=white>
+
+<script>
+graphicsStart()
+</script>

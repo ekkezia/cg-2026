@@ -1,0 +1,184 @@
+<body bgcolor=#80a0ff>
+<center><canvas id=canvas width=800 height=800></canvas>
+<script src=webgl2.js></script>
+<script src=library.js></script>
+<script src=shape.js></script>
+<script>
+
+function Scene() {
+
+   // PHONG PARAMETERS OF SOME MATERIALS
+
+   let gold        = { ambient: [.3,.2,.0], diffuse: [.15,.1,0], specular: [.3,.2,0,10] };
+   let silver      = { ambient: [.2,.2,.2], diffuse: [.1,.1,.1], specular: [.2,.2,.2,10] };
+   let redPlastic  = { ambient: [.2,.0,.0], diffuse: [.6,.0,.0], specular: [.1,.1,.1,10] };
+   let bluePlastic = { ambient: [.0,.0,.2], diffuse: [.0,.0,.6], specular: [.1,.1,.1,10] };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.shapes = [
+      // arm
+      { material: redPlastic , vertices: Shape.sphere(16,8) },
+      { material: bluePlastic, vertices: Shape.sphere(16,8) },
+      { material: redPlastic , vertices: Shape.sphere(16,8) },
+      { material: bluePlastic, vertices: Shape.sphere(16,8) },
+
+      // legs
+      { material: silver , vertices: Shape.sphere(16,8) },
+      { material: gold, vertices: Shape.sphere(16,8) },
+      { material: silver , vertices: Shape.sphere(16,8) },
+      { material: gold, vertices: Shape.sphere(16,8) },
+
+      // Body
+      { material: gold, vertices: Shape.sphere(16,16) },
+      
+      // Face
+      { material: silver, vertices: Shape.sphere(16,16) },
+
+      // // Eyes
+      // { material: gold, vertices: Shape.sphere(16,16) },
+      // { material: gold, vertices: Shape.sphere(16,16) },
+   ];
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   out vec2 vUV;
+   uniform mat4 uMF, uMI;
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      vUV = aUV;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   in  vec2 vUV;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+
+   vec3 La = vec3(-.7);                     // LIGHT SOURCE DIRECTIONS
+   vec3 Lb = vec3( .7);
+
+   vec3 W  = vec3(0.,0.,-1.);               // VECTOR FROM CAMERA INTO THE SCREEN
+
+   void main() {
+      vec3 N = normalize(vNor);             // PHONG SHADING WITH TWO LIGHT SOURCES
+      vec3 R = 2. * dot(W,N) * N - W;
+      vec3 color = uAmbient + uDiffuse * max(0.,dot(N,La)) + uSpecular.rgb * pow(max(0.,dot(R,La)), uSpecular.a)
+                            + uDiffuse * max(0.,dot(N,Lb)) + uSpecular.rgb * pow(max(0.,dot(R,Lb)), uSpecular.a);
+      fragColor = vec4(sqrt(color),1.);
+   }`;
+
+   let m = new Matrix();
+
+   let startTime = Date.now() / 1000;
+
+   let d = .2;             // HALF LENGTH OF EACH LIMB
+   let r = .07;            // RADIUS OF EACH LIMB
+
+   let arm = (m, c, s, n, direction) => {
+      m.turnZ(-Math.PI/2);
+      m.turnZ(c * direction);          // SHOULDER
+      m.move(d,0,0);
+
+      m.push();            // UPPER ARM
+         m.scale(d,r,r);
+         this.shapes[n].matrix = m.get();
+      m.pop();
+
+      m.move(d,0,0);
+      m.turnZ(s);          // ELBOW
+      m.move(d,0,0);
+
+      m.push();            // LOWER ARM
+         m.scale(d,r,r);
+         this.shapes[n+1].matrix = m.get();
+      m.pop();
+   }
+
+   let body = (m, c, s, n) => {
+      m.scale(d, d*1.5,d);
+      this.shapes[n].matrix = m.get();
+   }
+
+   let face = (m, c, s, n) => {
+      m.scale(d*.5, d*.5,d*.5);
+      this.shapes[n].matrix = m.get();
+
+      // m.push();
+      // m.move(d*.5, d*.5, d*.5);
+      // m.scale(d*.1, d*.1,d*.1);
+      // this.shapes[n+1].matrix = m.get();
+      // this.shapes[n+1].matrix = m.get();
+      // m.pop();
+   }
+   
+   this.update = () => {
+      let time = Date.now() / 1000 - startTime;
+
+      let c = Math.cos(time);
+      let s = Math.sin(time);
+
+      m.identity();
+      m.perspective(50);
+
+      m.turnY(c);;
+      // m.move(c * .5, 0., 0.);
+
+      // Arm right
+      m.push();
+      m.move(0., .5, d);
+      arm(m, c, s, 0, 1);
+      m.pop();
+
+      // Arm left
+      m.push();
+      m.move(0., .5, -d);
+      arm(m, c, s, 2, -1);
+      m.pop();
+
+      // Left leg
+      m.push();
+      m.move(0., 0., d);
+      arm(m, c, s, 4, -1);
+      m.pop();
+
+      // right leg 
+      m.push();
+      m.move(0., 0., -d);
+      arm(m, c, s, 6, 1);
+      m.pop();
+      
+      // Body
+      m.push();
+      m.move(0., .2, 0.);
+      // m.turnZ(90);
+      // m.turnZ(time*.5);
+      body(m, c, s, 8);
+      m.pop();
+
+      // Face
+      m.push();
+      m.move(0., d*3, 0.);
+      face(m, c, s, 9);
+      m.pop();
+   }
+}
+
+gl_start(canvas, new Scene());
+</script>
+
