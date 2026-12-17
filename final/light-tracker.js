@@ -5,7 +5,7 @@
 //   z    : -1..0  (blob big in the image = light near the screen -> z close to 0;
 //                  blob small = light far away -> z close to -1)
 //
-// Usage in index.html:
+// to use:
 //   <script src="light-tracker.js"></script>
 //   lightTracker.start();                       // asks for camera permission
 //   lightTracker.lights                         // [[x,y,z], ...]  (latest, smoothed)
@@ -17,7 +17,7 @@
     maxLights: 1,        // max number of blobs reported
     width: 160,          // analysis resolution (video is downscaled to this)
     height: 120,
-    minBrightness: 200,  // 0..255 luminance a pixel needs to count as "light"
+    minBrightness: 230,  // 0..255 luminance a pixel needs to count as "light"
     relThreshold: 0.92,  // ...and must be >= this fraction of the frame's brightest pixel
     minArea: 4,          // ignore blobs smaller than this many pixels (noise)
     refRadius: 0.15,     // blob radius (as fraction of frame width) that maps to z = 0

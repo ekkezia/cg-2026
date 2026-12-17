@@ -1,0 +1,314 @@
+<meta charset=utf-8>
+<title>Shadow to Shape</title>
+<script src=graphics.js></script>
+<body><font face=helvetica>
+<CENTER><TABLE WIDTH=1200><TR><TD>
+<center>
+
+
+<!-- ============================================================ 1 -->
+
+<hr color=white size=400>
+
+<hr color=white size=80>
+<font size=6>
+<b>Skeuomorphism:</b> digital imitates physical.
+<br />
+<p>What about <b>reverse</b> skeuomorphism?</p>
+<p>the physical is not just a reference for the digital, but also a means of <b>interaction</b></p>
+<p>
+<font size=4 color=#607080>Tangible User Interface -Ishii &amp; Ullmer, <i>Tangible Bits</i>, CHI 1997</font>
+</font>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 2 -->
+
+<b><font size=10 color="#000000">Is <span style="color:#ffffff;">shadow</span> just a side effect of light?</font></b>
+<hr color=white size=60>
+<canvas id=fig_order width=900 height=450></canvas>
+<!-- <br><button id=fig_order_src>source code</button> -->
+<p>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 3 -->
+
+<b><font size=10>Inspiration: shadow art</font></b>
+<hr color=white size=60>
+<img src="https://images.squarespace-cdn.com/content/v1/539478a5e4b0ac4c29964a1d/1518120698682-FED2MKADKH785PBCU5N7/CITY+VIEW_2%3A2_Kumi+Yamashita.jpg" width=500>
+<br>
+<font size=6><a href="https://kumiyamashita.com/work">Kumi Yamashita</a></font><br>
+<font size=5>Light &amp; shadow works, e.g.
+<a href="https://www.biennial.com/artists/kumi-yamashita/"><i>Untitled (Walking Woman)</i>, 1997</a></font>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 4 -->
+
+<b><font size=10>Step 1. Forward: shape &rarr; shadow</font></b>
+<hr color=white size=60>
+<table><tr>
+<td width=470 valign=middle><font size=6>
+Follow the light until it hits the wall.
+<pre>S = P + tL</pre>
+<font size=5>
+<b>P</b> point on shape<br>
+<b>S</b> its shadow<br>
+<b>L</b> direction light <i>travels</i><br>
+<b>t</b> distance along the ray
+</td>
+<td><canvas id=fig_forward width=700 height=500></canvas>
+<br><button id=fig_forward_src>source code</button></td>
+</tr></table>
+
+<hr color=white size=400>
+
+<b><font size=10>Step 2. The wall at z position is fixed.</font></b>
+<hr color=white size=80>
+<font size=6>
+Wall: <tt>z = z<sub>w</sub></tt>. <br />So we can use this z constant to solve for t.<br />
+<pre>
+z<sub>w</sub> = P<sub>z</sub> + t L<sub>z</sub>
+
+ t = (z<sub>w</sub> &minus; P<sub>z</sub>) / L<sub>z</sub>
+</pre>
+Then x and y follow.
+<pre>
+S<sub>x</sub> = P<sub>x</sub> + t L<sub>x</sub>
+S<sub>y</sub> = P<sub>y</sub> + t L<sub>y</sub>
+S<sub>z</sub> = z<sub>w</sub>
+</pre>
+Every vertex &rarr; flattened shape.
+</font>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 5 -->
+
+<b><font size=10>Step 3. Reverse: shadow &rarr; shape</font></b>
+<hr color=white size=60>
+<table><tr>
+<td width=470 valign=middle><font size=6>
+Start at the shadow. Walk back.
+<pre>P = S &minus; tL</pre>
+Choose any height <b>h</b>:
+<pre>
+P<sub>z</sub> = z<sub>w</sub> + h
+t  = &minus;h / L<sub>z</sub>
+
+P<sub>x</sub> = S<sub>x</sub> &minus; t L<sub>x</sub>
+P<sub>y</sub> = S<sub>y</sub> &minus; t L<sub>y</sub>
+</pre>
+<b>Same shadow, any depth.</b>
+</td>
+<td><canvas id=fig_reverse width=700 height=500></canvas>
+<br><button id=fig_reverse_src>source code</button></td>
+</tr></table>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 6 -->
+
+<b><font size=10>Step 4. Live: shadow &rarr; word</font></b>
+<hr color=white size=40>
+<iframe src="shadow-word.html" width=1100 height=1000 allow="camera; xr-spatial-tracking; fullscreen" style="border:1px solid #c0c0c0"></iframe>
+
+<hr color=white size=500>
+
+
+<!-- ============================================================ 7 -->
+
+<b><font size=10>Step 5. Live: shadow &rarr; walking figure</font></b>
+<hr color=white size=40>
+<iframe src="shadow-ik.html" width=1100 height=1000 allow="camera; xr-spatial-tracking; fullscreen" style="border:1px solid #c0c0c0"></iframe>
+
+<hr color=white size=400>
+
+
+<!-- ============================================================ 8 -->
+
+<b><font size=10>Read more</font></b>
+<hr color=white size=80>
+<font size=6>
+Process, notes and references on my blog:
+<p>
+<a href="https://klogs.e-kezia.com/itp-blog/computer-graphics/shadow-shape" target="_blank">klogs.e-kezia.com/itp-blog/computer-graphics/shadow-shape &rarr;</a>
+</font>
+
+<hr color=white size=400>
+
+
+<script>
+// ------------------------------------------------------------ shared helpers
+
+window.BLUE = '#2070ff';
+window.WOOD = '#b07c3c';
+window.DARK = '#4a4a3a';
+window.GOLD = '#c89000';
+
+// the letter K as points on the wall
+window.kPoints = (cx, cy, cell) => {
+   let K = ['X...X', 'X..X.', 'X.X..', 'XX...', 'X.X..', 'X..X.', 'X...X'], out = [];
+   K.forEach((row, r) => [...row].forEach((ch, c) => {
+      if (ch == 'X') out.push([cx + (c - 2) * cell, cy + (3 - r) * cell]);
+   }));
+   return out;
+};
+
+// fixed pseudo-random height for block i, so the picture does not jitter
+window.heightOf = i => .15 + .45 * ((i * 0.618034 + .13) % 1);
+
+// the light the letter is built for: direction TOWARD the light
+window.U0 = [1, .3, .8];
+
+
+// ------------------------------------------------------------ 1. real light
+
+figures.fig_light = `
+   fig_light.diagram = cg => {
+      let x = cg.x, y = cg.y;
+      let len = Math.sqrt(x*x + y*y + .25);
+      let L = [x / len, y / len, .5 / len];
+
+      // a sphere shaded by the light
+      let n = 34, r = .42, d = 2 * r / n;
+      for (let i = 0 ; i < n ; i++)
+      for (let j = 0 ; j < n ; j++) {
+         let u = -r + (i + .5) * d, v = -r + (j + .5) * d;
+         let q = (u*u + v*v) / (r*r);
+         if (q > 1) continue;
+         let N = [u / r, v / r, Math.sqrt(1 - q)];
+         let b = .03 + .9 * Math.max(0, N[0]*L[0] + N[1]*L[1] + N[2]*L[2]);
+         cg.color(b, b * .8, b * .55)
+           .fillRect([u - d*.6, v - d*.6], [u + d*.6, v + d*.6]);
+      }
+
+      // the physical light
+      cg.color(1, .75, 0).fillOval([x - .05, y - .05], [x + .05, y + .05]);
+      cg.lineWidth(.004);
+      for (let k = 0 ; k < 8 ; k++) {
+         let a = k * Math.PI / 4;
+         cg.line([x + .07*Math.cos(a), y + .07*Math.sin(a)],
+                 [x + .11*Math.cos(a), y + .11*Math.sin(a)]);
+      }
+      cg.color(0,0,0).textHeight(.045)
+        .text('uL = [' + L[0].toFixed(2) + ', ' + L[1].toFixed(2) + ', ' + L[2].toFixed(2) + ']',
+              [0, -.63], .5, .5);
+   }
+`;
+
+
+// fig_light has no canvas on the slides right now; without this line its missing canvas
+// throws an error in graphicsStart() and none of the figures after it get drawn.
+// Delete this line if you put <canvas id=fig_light> back on a slide.
+delete figures.fig_light;
+
+
+// ------------------------------------------------------------ 2. order
+
+figures.fig_order = `
+   fig_order.diagram = cg => {
+      let box = (x, y) => cg.color(WOOD).fillRect([x - .09, y - .09], [x + .09, y + .09]);
+      let shade = (x, y) => cg.color(DARK).fillPath([[x - .14, y - .09], [x + .06, y - .09],
+                                                     [x + .14, y + .09], [x - .06, y + .09]]);
+      cg.lineWidth(.005).textHeight(.075);
+
+      // the usual way
+      cg.color(.45,.45,.45).text('forward', [-.82, .25], .5, .5);
+      box(-.35, .25);
+      cg.color(.45,.45,.45).arrow([-.12, .25], [.25, .25], 12);
+      shade(.55, .25);
+
+      // this project
+      cg.color(0,0,0).text('backward', [-.82, -.2], .5, .5);
+      shade(-.35, -.2);
+      cg.color(BLUE).lineWidth(.009).arrow([-.12, -.2], [.25, -.2], 14);
+      box(.55, -.2);
+
+      cg.color(0,0,0).textHeight(.06)
+        .text('shape', [-.35, .42], .5, .5)
+        .text('shadow', [.55, .42], .5, .5)
+        .text('shadow', [-.35, -.42], .5, .5)
+        .text('shape', [.55, -.42], .5, .5);
+   }
+`;
+
+
+// ------------------------------------------------------------ 4. forward
+
+figures.fig_forward = `
+   fig_forward.diagram = cg => {
+      // side view: x goes right, z goes up (away from the wall)
+      let zw = -.42, P = [.15, .12];
+      let angle = Math.max(.6, Math.min(2.2, Math.PI/2 - 1.2 * cg.x - .6));
+      let L = [-Math.cos(angle), -Math.sin(angle)];       // direction light travels
+      let t = (zw - P[1]) / L[1];
+      let S = [P[0] + t * L[0], zw];
+
+      cg.color(.75,.75,.75).fillRect([-.95, zw - .06], [.95, zw]);
+      cg.color(0,0,0).textHeight(.045).text('wall  z = zw', [.72, zw - .13], .5, .5);
+
+      cg.color(GOLD).lineWidth(.005)
+        .line([P[0] - .5 * L[0], P[1] - .5 * L[1]], S);
+      cg.lineWidth(.012)
+        .arrow([P[0] - .5 * L[0], P[1] - .5 * L[1]],
+               [P[0] - .25 * L[0], P[1] - .25 * L[1]], 16);
+      cg.text('L', [P[0] - .42 * L[0] + .06, P[1] - .42 * L[1]], .5, .5);
+
+      cg.color(.5,.5,.5).lineWidth(.003).line(P, [P[0], zw]);
+      cg.color(BLUE).fillOval([P[0]-.03, P[1]-.03], [P[0]+.03, P[1]+.03])
+        .text('P', [P[0] + .08, P[1]], .5, .5);
+      cg.color(DARK).fillOval([S[0]-.03, S[1]-.03], [S[0]+.03, S[1]+.03])
+        .text('S', [S[0], zw + .08], .5, .5);
+
+      cg.color(0,0,0).textHeight(.045)
+        .text('t = ' + t.toFixed(2) + '    Sx = ' + S[0].toFixed(2), [0, -.65], .5, .5);
+   }
+`;
+
+
+// ------------------------------------------------------------ 5. reverse
+
+figures.fig_reverse = `
+   fig_reverse.diagram = cg => {
+      let zw = -.42, S = [-.55, zw];
+      let U = [.8, .6];                       // toward the light ( = -L )
+      let h = Math.max(.06, Math.min(.9, .45 + cg.y));
+      let at = k => [S[0] + k / U[1] * U[0], zw + k];
+      let cube = (p, r) => cg.fillRect([p[0]-r, p[1]-r], [p[0]+r, p[1]+r]);
+
+      cg.color(.75,.75,.75).fillRect([-.95, zw - .06], [.95, zw]);
+      cg.color(DARK).fillRect([S[0] - .06, zw - .02], [S[0] + .06, zw + .012]);
+
+      cg.color(GOLD).lineWidth(.005).line(at(1.05), S);
+      cg.lineWidth(.012).arrow(at(1.05), at(.9), 16);
+      cg.textHeight(.045).text('L', [at(1)[0] + .07, at(1)[1]], .5, .5);
+
+      cg.color(.88,.82,.74);
+      for (let k of [.18, .42, .66]) cube(at(k), .05);
+
+      let P = at(h);
+      cg.color(.5,.5,.5).lineWidth(.003).line(P, [P[0], zw]);
+      cg.color(WOOD); cube(P, .06);
+      cg.color(0,0,0).text('h', [P[0] + .06, zw + h/2], .5, .5)
+        .text('P', [P[0] + .12, P[1]], .5, .5)
+        .text('S', [S[0], zw - .13], .5, .5)
+        .text('h = ' + h.toFixed(2) + '    Px = ' + P[0].toFixed(2), [0, -.65], .5, .5);
+   }
+`;
+
+</script>
+</center>
+</TABLE>
+<script>
+// graphics.js calls this at the end of graphicsStart() but never defines it
+window.adjustSliderPositions = () => {};
+graphicsStart()
+</script>
+</body>

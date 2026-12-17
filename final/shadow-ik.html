@@ -1,0 +1,441 @@
+<body bgcolor=#000000 text=#ffffff><font face=helvetica>
+<div id=status>checking for WebXR...</div>
+<button id=xrButton style="display:none; font-size:20px">ENTER XR</button>
+
+<!-- only shown when WebXR is not available -->
+<span id=fallback style="display:none">
+   <button onclick="lightTracker.start({ maxLights: 1 })">START CAMERA</button>
+   <canvas id=trackerView width=240 height=180 style="vertical-align:top; background:#000"></canvas>
+</span>
+
+<div>
+   <label><input type=range id=sThigh min=.1 max=.5 step=.01 value=.33> <span id=vThigh></span> upper leg</label><br>
+   <label><input type=range id=sShin  min=.1 max=.5 step=.01 value=.33> <span id=vShin></span> lower leg</label><br>
+   <label><input type=range id=sUarm  min=.1 max=.4 step=.01 value=.2> <span id=vUarm></span> upper arm</label><br>
+   <label><input type=range id=sFarm  min=.1 max=.4 step=.01 value=.2> <span id=vFarm></span> lower arm</label><br>
+   <label><input type=checkbox id=showIK> show IK skeleton</label><br>
+   <label><input type=checkbox id=previewLight checked> light fallback (if no physical light is available)</label>
+</div>
+
+<center><canvas id=canvas width=800 height=800></canvas></center>
+
+<script src=library.js></script>
+<script src=shape.js></script>
+<script src=webgl3.js></script>
+<script src=light-tracker.js></script>
+<script src=xr.js></script>
+<script>
+
+lightTracker.enableDebug(trackerView);
+
+let mxm = (a, b) => a.map((A,n) => a[n&3]*b[n&12] + a[n&3|4]*b[n&12|1] + a[n&3|8]*b[n&12|2] + a[n&3|12]*b[n&12|3]);
+let clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+let noLight = [-10, -10, -10];     // nothing is lit (same as test.html)
+
+// =====================================================================
+// XR SETTINGS (meters)
+// =====================================================================
+
+let XR_SCALE    = .6;              // 1 scene unit = .6 m, so the wall is 2.4 m wide
+let XR_DISTANCE = 2;               // how far in front of you the scene sits
+let HAND_RANGE  = .4;              // moving your hand this far from center = full tracker range
+
+let xrMode = 'immersive-vr';         // becomes 'immersive-ar' (passthrough) if supported
+let SHADOW_OPACITY = .55;            // passthrough only: 0 = invisible, 1 = solid black
+let handLight = noLight;           // light direction from the hand, while in XR
+
+function Scene() {
+
+   let cement      = { ambient: [.2,.2,.2], diffuse: [.5,.5,.5], specular: [.2,.2,.2,10] };
+   let silver      = { ambient: [.2,.2,.2], diffuse: [.1,.1,.1], specular: [.2,.2,.2,10] };
+   let gold        = { ambient: [.3,.2,.0], diffuse: [.15,.1,0], specular: [.3,.2,.0,10] };
+   let redPlastic  = { ambient: [.2,.0,.0], diffuse: [.6,.0,.0], specular: [.1,.1,.1,10] };
+   let bluePlastic = { ambient: [.0,.0,.2], diffuse: [.0,.0,.6], specular: [.1,.1,.1,10] };
+   let pinkPlastic = { ambient: [.2,.1,.1], diffuse: [.6,.3,.3], specular: [.1,.1,.1,10] };
+   let black       = { ambient: [.0,.0,.0], diffuse: [.0,.0,.0], specular: [.0,.0,.0,10] };
+   let bulb        = { ambient: [1,.85,.4],  diffuse: [0,0,0], specular: [0,0,0,1] };
+   let hint        = { ambient: [.1,.35,.1], diffuse: [0,0,0], specular: [0,0,0,1] };
+   let lightBlue   = { ambient: [.05,.1,.2], diffuse: [.2,.4,.8], specular: [.1,.1,.1,10] };
+   let wood        = { ambient: [.25,.15,.05], diffuse: [.7,.45,.2], specular: [.1,.1,.1,10] };
+   let joint       = { ambient: [.2,.9,.2], diffuse: [0,0,0], specular: [0,0,0,1] };
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vNor;
+   uniform mat4 uPV, uMF, uMI;
+   void main() {
+      vNor = (vec4(aNor, 0.) * uMI).xyz;
+      gl_Position = uPV * uMF * vec4(aPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vNor;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+   uniform vec3 uL;
+   uniform bool uUnlit;                      // flat color: XR markers and passthrough shadows
+   uniform float uAlpha;                     // opacity of flat-colored things
+
+   vec3 W = vec3(0.,0.,-1.);
+
+   void main() {
+      if (uUnlit) { fragColor = vec4(sqrt(uAmbient), uAlpha); return; }
+      vec3 N = normalize(vNor);
+      vec3 R = 2. * dot(W,N) * N - W;
+      vec3 color = uDiffuse * max(0., dot(N,uL)) + uSpecular.rgb * pow(max(0., dot(R,uL)), uSpecular.a);
+      fragColor = vec4(sqrt(color), 1.);
+   }`;
+
+   let m = new Matrix();
+   let sphere = Shape.sphere(16,8);
+   let cube   = Shape.cube();
+
+   let zw = -0.9 + 0.001;          // wall's front face
+   let designL = [1, .3, .8];      // the light the sculpture is built for
+
+   // forward planar projection from point P on object to wall at zw
+   let shadowOf = (P, L) => {
+      let t = (P[2] - zw) / L[2];
+      return [ P[0] - t * L[0], P[1] - t * L[1], zw ];
+   };
+
+   // reverse the shadowOf formula given shadow at zw, and we want the object to be randomly placed above the wall (h > 0)
+   let place = (T, h) => [ T[0] + h / designL[2] * designL[0],
+                           T[1] + h / designL[2] * designL[1],
+                           zw + h ];
+
+   let shadowMesh = (C, sx, sy, sz, L) => {
+      let flat = new Float32Array(cube);
+      for (let i = 0 ; i < cube.length ; i += 8) {
+         let s = shadowOf([ C[0] + sx * cube[i], C[1] + sy * cube[i+1], C[2] + sz * cube[i+2] ], L);
+         flat[i] = s[0]; flat[i+1] = s[1]; flat[i+2] = s[2];
+      }
+      return flat;
+   };
+
+   // ---------------------------------------------------------------
+   // TWO-LINK IK with root [0,0,0]
+   //   a, b : lengths of the upper and lower limb
+   //   C    : where the foot / hand is, relative to the hip / shoulder
+   //   D    : in: direction the knee / elbow should bend toward
+   //          out: position of the knee / elbow
+   // ---------------------------------------------------------------
+   let dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+   let ik = (a, b, C, D) => {
+      let cc = dot(C, C), x = (1 + (a*a - b*b) / cc) / 2, y = dot(C, D) / cc;
+      for (let i = 0 ; i < 3 ; i++) D[i] -= y * C[i];
+      y = Math.sqrt(Math.max(0, a*a - cc*x*x) / dot(D, D));
+      for (let i = 0 ; i < 3 ; i++) D[i] = x * C[i] + y * D[i];
+      return D;
+   };
+
+   // ---------------------------------------------------------------
+   // THE WALKER. Everything here lives in the SHADOW plane (the wall),
+   // facing +x. These are the shadow positions; the cubes are found later
+   // by walking each one back along the light with place().
+   // ---------------------------------------------------------------
+   let THIGH, SHIN, UARM, FARM;             // limb lengths, set by the sliders
+   let STEP = .2, STEP_RATE = 3;
+   let GROUND = -.63;                       // y of the floor on the wall
+
+   let add = (A, B) => [A[0] + B[0], A[1] + B[1]];
+
+   // the foot / hand is programmed with sin / cos; ik finds the knee / elbow.
+   // limb(): root joint, target offset, bend direction -> [root, middle, end] (2D)
+   let limb = (root, a, b, target, bend) => {
+      let len = Math.hypot(target[0], target[1]), reach = (a + b) * .999;
+      let k = len > reach ? reach / len : 1;            // limit to no more than the limb can reach (limb stretch straight)
+      let mid = ik(a, b, [target[0] * k, target[1] * k, 0], [bend, 0, 0]);
+      return [ root, add(root, mid), add(root, [target[0] * k, target[1] * k]) ];
+   };
+
+   let pose = time => {
+      let t = time * STEP_RATE;
+      let legY = (THIGH + SHIN) * .88, armY = (UARM + FARM) * .85;   // standing leg / arm drop
+      let hip      = [0, GROUND + legY + .012 * Math.cos(2 * t)];    // feet stay on the floor; bobs twice per stride
+      let neck     = add(hip, [.03, .45]);
+      let shoulder = add(neck, [-.01, -.05]);
+      let headC    = add(neck, [.03, .10]);
+      let J = { hip, neck, shoulder, headC, legs: [], arms: [] };
+      for (let side = 0 ; side < 2 ; side++) {
+         let ph = t + side * Math.PI;                      // the legs are half a cycle apart
+         let foot = [ STEP * Math.sin(ph), -legY + .07 * Math.max(0, Math.cos(ph)) ];
+         J.legs.push(limb(hip, THIGH, SHIN, foot, 1));     // knee bends forward
+         let ap = ph + Math.PI;                            // each arm swings against its leg
+         let hand = [ .15 * Math.sin(ap), -armY + .03 * Math.max(0, Math.cos(ap)) ];
+         J.arms.push(limb(shoulder, UARM, FARM, hand, -1));   // elbow bends backward
+      }
+      return J;
+   };
+
+   // ---------------------------------------------------------------
+   // THE CUBE CLUSTERS. Each cube is stuck to one body part by fixed
+   // local coordinates (s along the bone, u across it) and a fixed random
+   // height h above the wall, so the cluster follows the IK and does not jitter.
+   // ---------------------------------------------------------------
+   let px = .028, pz = .028;                  // cube half-sizes
+   let gap = 2 * px * .95;
+   // seeded, so rebuilding the body after a slider change keeps the same heights
+   let seed = 1;
+   let rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+   let cubeSpecs = [];                        // { part, s, u, dx, dy, h, material }
+   let cubeColors = [];
+
+   // a bone cluster: n cubes along, w across
+   let boneCluster = (part, length, w, material) => {
+      let n = Math.max(2, Math.round(length / gap) + 1);
+      for (let i = 0 ; i < n ; i++)
+      for (let j = 0 ; j < w ; j++)
+         cubeSpecs.push({ part, s: i / (n - 1), u: (j - (w - 1) / 2) * gap + (rnd() - .5) * .012,
+                          h: pz + .15 + .5 * rnd(), material });
+   };
+   // the head is a rigid 3 x 3 block (plus a nose) attached to the torso
+   let headCluster = material => {
+      for (let i = -1 ; i <= 1 ; i++)
+      for (let j = -1 ; j <= 1 ; j++)
+         cubeSpecs.push({ part: 'head', dx: i * gap, dy: j * gap, h: pz + .15 + .5 * rnd(), material });
+      cubeSpecs.push({ part: 'head', dx: 2 * gap, dy: -.2 * gap, h: pz + .15 + .5 * rnd(), material });
+   };
+
+   // read the sliders and rebuild the clusters (a longer bone needs more cubes)
+   let buildBody = () => {
+      THIGH = +sThigh.value;  SHIN = +sShin.value;
+      UARM  = +sUarm.value;   FARM = +sFarm.value;
+      vThigh.textContent = THIGH.toFixed(2);  vShin.textContent = SHIN.toFixed(2);
+      vUarm.textContent  = UARM.toFixed(2);   vFarm.textContent = FARM.toFixed(2);
+
+      seed = 1;
+      cubeSpecs = [];
+      headCluster(pinkPlastic);
+      boneCluster('torso', .45, 3, redPlastic);
+      for (let side = 0 ; side < 2 ; side++) {
+         boneCluster('uleg' + side, THIGH, 2, wood);
+         boneCluster('lleg' + side, SHIN,  2, wood);
+         boneCluster('uarm' + side, UARM,  1, bluePlastic);
+         boneCluster('farm' + side, FARM,  1, lightBlue);
+      }
+      cubeColors = cubeSpecs.map(c => c.material);
+   };
+   [sThigh, sShin, sUarm, sFarm].forEach(s => s.oninput = buildBody);
+   buildBody();
+
+   // which two joints does each part span?
+   let bones = J => {
+      let b = { torso: [J.hip, J.neck] };
+      for (let side = 0 ; side < 2 ; side++) {
+         let [h, k, f] = J.legs[side], [s, e, w] = J.arms[side];
+         b['uleg' + side] = [h, k];  b['lleg' + side] = [k, f];
+         b['uarm' + side] = [s, e];  b['farm' + side] = [e, w];
+      }
+      return b;
+   };
+
+   let cubes = [];
+   let joints = [], boneLines = [];
+
+   // shadow positions -> cube positions
+   let animate = time => {
+      let J = pose(time), B = bones(J);
+      joints = [J.hip, J.neck, J.shoulder, J.headC];
+      boneLines = Object.values(B);
+      J.legs.concat(J.arms).forEach(l => joints.push(l[1], l[2]));
+      cubes = cubeSpecs.map(c => {
+         let T;
+         if (c.part == 'head') T = [J.headC[0] + c.dx, J.headC[1] + c.dy];
+         else {
+            let [A, Bj] = B[c.part];
+            let dx = Bj[0] - A[0], dy = Bj[1] - A[1], len = Math.hypot(dx, dy) || 1;
+            T = [A[0] + c.s * dx - c.u * dy / len, A[1] + c.s * dy + c.u * dx / len];
+         }
+         return place(T, c.h);
+      });
+   };
+
+   let trackedLight = () => {
+      let l = lightTracker.lights[0];
+      if (! l) return noLight;
+      return [ 2 * l[0], 2 * l[1], .5 - 1.5 * l[2] ];
+   };
+
+   let L = noLight, shadows = [];
+   this.prepare = () => {
+      animate(Date.now() / 1000);
+      L = xr.active ? handLight : trackedLight();
+      if (L === noLight && ! xr.active && previewLight.checked) L = designL;
+      shadows = L === noLight ? [] : cubes.map(P => shadowMesh(P, px, px, pz, L));
+   };
+
+   this.render = PV => {
+      setUniform('Matrix4fv', 'uPV', false, PV);
+      setUniform('1i', 'uUnlit', 0);
+      setUniform('3fv', 'uL', normalize(L));
+
+      // draw wall if not on xr
+      m.identity();
+      // no virtual wall in passthrough: the shadows fall in front of your real room.
+      // In VR the background is black, so the wall is still needed to see them.
+      if (! (xr.active && xrMode == 'immersive-ar')) {
+         m.push();                              // wall
+            m.move(0, 0, -1);
+            m.scale(2, 2, .1);
+            draw(cube, cement, m);
+         m.pop();
+      }
+
+      cubes.forEach((P, i) => {
+         m.push();
+            m.move(P);
+            m.scale(px, px, pz);
+            draw(cube, cubeColors[i], m);
+         m.pop();
+      });
+
+      if (xr.active && xrMode == 'immersive-ar') {
+         // see-through shadows over the real room. Blending is off so that
+         // overlapping shadows don't stack up darker than one shadow.
+         gl.disable(gl.BLEND);
+         setUniform('1i', 'uUnlit', 1);
+         setUniform('1f', 'uAlpha', SHADOW_OPACITY);
+         shadows.forEach(mesh => draw(mesh, black, m));
+         gl.enable(gl.BLEND);
+      } else {
+         shadows.forEach(mesh => draw(mesh, black, m));
+      }
+
+      // the IK reference: joints and bones drawn exactly where the shadow positions are on the wall
+      if (showIK.checked) {
+         setUniform('1i', 'uUnlit', 1);
+         setUniform('1f', 'uAlpha', 1);
+         let dotAt = (p, r) => {
+            m.identity();
+            m.move(p[0], p[1], zw + .01);
+            m.scale(r, r, r);
+            draw(sphere, joint, m);
+         };
+         boneLines.forEach(([A, B]) => {
+            for (let i = 1 ; i < 8 ; i++) dotAt([A[0] + (B[0] - A[0]) * i / 8, A[1] + (B[1] - A[1]) * i / 8], .006);
+         });
+         joints.forEach(p => dotAt(p, .016));
+      }
+   };
+
+   // XR only: a bulb on your hand, and a dot showing where to hold it (in meters)
+   this.renderMarkers = (PV, hand, sweetSpot) => {
+      setUniform('Matrix4fv', 'uPV', false, PV);
+      setUniform('1i', 'uUnlit', 1);
+      setUniform('1f', 'uAlpha', 1);
+      let dot = (p, r, material) => {
+         m.identity();
+         m.move(p);
+         m.scale(r, r, r);
+         draw(sphere, material, m);
+      };
+      if (sweetSpot) dot(sweetSpot, .012, hint);
+      if (hand) dot(hand, .025, bulb);
+   };
+
+   // desktop loop, called by gl_start every 30 ms
+   let flipZ = [1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1];
+   this.update = () => {
+      if (xr.active) return;                    // the headset drives the drawing instead
+      this.prepare();
+      let v = new Matrix();
+      v.perspective(10);
+      this.render(mxm(flipZ, v.get()));         // same view as test.html
+   };
+}
+
+let scene = new Scene();
+gl_start(canvas, scene);
+
+// =====================================================================
+// WEBXR
+// =====================================================================
+
+// hand position -> the same [x, y, z] ranges as the light tracker -> light direction
+let handToLight = (hand, home) => {
+   let x = clamp((hand[0] - home[0]) / HAND_RANGE, -1, 1);
+   let y = clamp((hand[1] - home[1]) / HAND_RANGE, -1, 1);
+   let z = clamp((home[2] - hand[2]) / .3 - .5, -1, 0);    // reach forward: 0, pull back: -1
+   return [ 2 * x, 2 * y, .5 - 1.5 * z ];
+};
+
+// the session, both eyes and hand tracking live in xr.js
+let startXR = () => {
+   let sceneToWorld = null, home = null, sweetSpot = null;
+
+   return xr.start({
+      gl,
+      mode: xrMode,
+      onFrame: ({ head, hand }) => {
+         if (! sceneToWorld) {                  // place everything around where your head starts
+            let [hx, hy, hz] = head;
+            let w = new Matrix();
+            w.move(hx, hy - .1, hz - XR_DISTANCE);
+            w.scale(XR_SCALE, XR_SCALE, XR_SCALE);
+            sceneToWorld = w.get();
+            home = [hx, hy - .3, hz - .4];      // comfortable spot for your hand
+            sweetSpot = [home[0] + .2, home[1] + .06, home[2] - .09];   // gives light [1, .3, .8]
+         }
+         handLight = hand ? handToLight(hand, home) : noLight;
+         scene.prepare();
+      },
+      onView: ({ projView, hand }) => {
+         scene.render(mxm(projView, sceneToWorld));
+         scene.renderMarkers(projView, hand, sweetSpot);
+      },
+      onEnd: () => {
+         showFallback('left XR: you can use the webcam light tracker here');
+         xrButton.textContent = 'ENTER XR';
+         xrButton.style.display = '';
+      },
+   }).then(() => {
+      lightTracker.stop();
+      xrButton.textContent = 'EXIT XR';
+   });
+};
+
+let showFallback = message => {
+   document.getElementById('status').textContent = message;
+   fallback.style.display = '';
+   xrButton.style.display = 'none';
+};
+
+let offerXR = () => {
+   document.getElementById('status').textContent = 'WebXR ready: your hand is a light source';
+   fallback.style.display = 'none';
+   xrButton.style.display = '';
+   xrButton.onclick = () => {
+      if (xr.active) return xr.stop();
+      startXR().catch(e => showFallback('could not start XR (' + e.message + '): using the webcam light tracker'));
+   };
+};
+
+let checkXR = async () => {
+   if (await xr.isSupported('immersive-ar')) xrMode = 'immersive-ar';
+   return xr.isSupported(xrMode);
+};
+
+(async () => {
+   if (await checkXR()) return offerXR();
+   showFallback('WebXR not available: using the webcam light tracker');
+
+   // an emulator or headset can show up after the page has loaded, so keep looking
+   let timer = setInterval(async () => {
+      if (await checkXR()) { clearInterval(timer); offerXR(); }
+   }, 1000);
+})();
+
+</script>
+</body>

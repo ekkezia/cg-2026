@@ -1,0 +1,223 @@
+<body bgcolor=#000000 text=#ffffff><font face=helvetica>
+
+<input type=range id=angleSlider></input>VIEW ANGLE
+<label><input type=checkbox id=previewBox> SHOW SILHOUETTE (no scatter)</label>
+<button onclick="lightTracker.start({ maxLights: 1 })">START CAMERA</button>
+<canvas id=trackerView width=240 height=180 style="vertical-align:top; background:#000"></canvas>
+
+<center><canvas id=canvas width=800 height=800></canvas></center>
+
+<script src=library.js></script>
+<script src=shape.js></script>
+<script src=webgl3.js></script>
+<script src=light-tracker.js></script>
+<script>
+
+lightTracker.enableDebug(trackerView);
+
+// =====================================================================
+// 1. THE BODY: side profile facing left, as bones with a thickness
+//    [ax, ay,  bx, by,  radius at a, radius at b]   in wall coordinates
+// =====================================================================
+
+let bones = {
+   head      : [-.47, .69,  -.49, .66,   .105, .095],
+   nose      : [-.57, .68,  -.635,.635,  .030, .008],
+   chin      : [-.54, .59,  -.575,.575,  .028, .016],
+   neck      : [-.46, .57,  -.45, .49,   .038, .042],
+   chest     : [-.46, .44,  -.49, .28,   .085, .098],
+   waist     : [-.47, .26,  -.45, .12,   .072, .060],
+   hips      : [-.44, .10,  -.42, .02,   .072, .100],
+   arm       : [-.43, .42,  -.33, .18,   .040, .030],
+   forearm   : [-.33, .18,  -.43,-.03,   .030, .018],
+   hand      : [-.43,-.03,  -.47,-.09,   .024, .012],
+   frontThigh: [-.45, .00,  -.60,-.33,   .078, .043],
+   frontShin : [-.60,-.33,  -.66,-.70,   .045, .022],
+   frontFoot : [-.66,-.72,  -.76,-.735,  .024, .016],
+   backThigh : [-.41, .00,  -.32,-.34,   .070, .040],
+   backShin  : [-.32,-.34,  -.21,-.68,   .042, .022],
+   backFoot  : [-.21,-.70,  -.30,-.755,  .024, .016],
+};
+
+let cell = .03;    // spacing between blocks
+let px = .018;     // block half-size on the wall (a bit over cell/2, so they overlap)
+let pz = .006;     // block half-thickness
+
+// bone-local (u along, v across) -> wall (x, y)
+let boneToWall = ({ bone, u, v }) => {
+   let [ax, ay, bx, by] = bones[bone];
+   let len = Math.hypot(bx - ax, by - ay), dx = (bx - ax) / len, dy = (by - ay) / len;
+   return [ ax + dx * u - dy * v,  ay + dy * u + dx * v ];
+};
+
+// Fill every bone with targets. Each one remembers its bone, so it follows if the bone moves.
+let targets = [], taken = [];
+for (let name in bones) {
+   let [ax, ay, bx, by, ra, rb] = bones[name];
+   let len = Math.hypot(bx - ax, by - ay);
+   for (let u = -ra ; u <= len + rb ; u += cell) {
+      let r = ra + (rb - ra) * Math.max(0, Math.min(1, u / len));
+      let n = Math.floor(r / cell);
+      for (let k = -n ; k <= n ; k++) {
+         let v = k * cell;
+         if (Math.hypot(u < 0 ? u : Math.max(0, u - len), v) > r) continue;   // round ends
+         let t = { bone: name, u, v };
+         let [x, y] = boneToWall(t);
+         if (taken.some(p => Math.hypot(p[0] - x, p[1] - y) < .6 * cell)) continue;  // overlap between bones
+         taken.push([x, y]);
+         t.h     = .22 + .43 * Math.random();          // distance from the wall
+         t.angle = Math.PI * Math.random();            // in-plane rotation
+         t.kind  = Math.floor(4 * Math.random());      // which block shape
+         t.wood  = Math.floor(3 * Math.random());      // which wood color
+         targets.push(t);
+      }
+   }
+}
+
+// =====================================================================
+// 2. LIGHT AND SHADOW MATH
+// =====================================================================
+
+let zw = -0.9 + 0.002;          // wall's front face, nudged toward the camera
+let designL = [1, .15, .5];     // the light the sculpture is built for (toward the light)
+
+// start at the spot T on the wall, walk toward the design light until h in front of the wall
+let place = (T, h) => [ T[0] + h / designL[2] * designL[0],
+                        T[1] + h / designL[2] * designL[1],
+                        zw + h ];
+
+// matrix that flattens anything onto the wall along light direction L
+let shadowMatrix = L => {
+   let a = L[0] / L[2], b = L[1] / L[2], e = .001;   // e keeps it invertible for draw()
+   return [1,0,0,0,  0,1,0,0,  -a,-b,e,0,  a*zw, b*zw, zw, 1];
+};
+
+let mxm = (a, b) => a.map((A,n) => a[n&3]*b[n&12] + a[n&3|4]*b[n&12|1] + a[n&3|8]*b[n&12|2] + a[n&3|12]*b[n&12|3]);
+
+// tracker [x,y,z] -> light direction.  x=.5, y=.075, z=0 matches the design light.
+let trackedLight = () => {
+   let l = lightTracker.lights[0];
+   if (! l) return designL;
+   return [ 2 * l[0], 2 * l[1], .5 - 1.5 * l[2] ];
+};
+
+// triangular prism, same vertex layout as Shape: x,y,z, nx,ny,nz, u,v
+let wedgeMesh = () => {
+   let P = [[-1,-1], [1,-1], [0,1]], out = [];
+   let vert = (p, z, n) => out.push(p[0], p[1], z, ...n, 0, 0);
+   for (let z of [-1, 1])
+      P.forEach(p => vert(p, z, [0,0,z]));              // front and back triangles
+   for (let i = 0 ; i < 3 ; i++) {                      // three sides
+      let a = P[i], b = P[(i+1) % 3];
+      let len = Math.hypot(b[0]-a[0], b[1]-a[1]);
+      let n = [(b[1]-a[1]) / len, (a[0]-b[0]) / len, 0];
+      vert(a,-1,n); vert(b,-1,n); vert(b,1,n);
+      vert(a,-1,n); vert(b, 1,n); vert(a,1,n);
+   }
+   return new Float32Array(out);
+};
+
+// =====================================================================
+// 3. THE SCENE
+// =====================================================================
+
+function Scene() {
+
+   this.vertexSize = 8;
+   this.vertexAttributes = {
+      aPos: { size: 3, position: 0 },
+      aNor: { size: 3, position: 3 },
+      aUV:  { size: 2, position: 6 },
+   };
+
+   this.vertexShader = `#version 300 es
+   in  vec3 aPos, aNor;
+   in  vec2 aUV;
+   out vec3 vPos, vNor;
+   uniform mat4 uMF, uMI;
+   void main() {
+      vec4 pos = uMF * vec4(aPos, 1.);
+      vec4 nor = vec4(aNor, 0.) * uMI;
+      vPos = pos.xyz / pos.w;
+      vPos.z *= -1.;
+      vNor = nor.xyz;
+      gl_Position = vec4(vPos, 1.);
+   }`;
+
+   this.fragmentShader = `#version 300 es
+   precision highp float;
+
+   in  vec3 vPos, vNor;
+   out vec4 fragColor;
+   uniform vec3 uAmbient, uDiffuse;
+   uniform vec4 uSpecular;
+   uniform vec3 uL;
+
+   void main() {
+      vec3 color = uAmbient;
+      if (uDiffuse.r > 0.) {          // wall and shadows are flat, blocks are lit
+         vec3 N = normalize(vNor);
+         color += uDiffuse * max(0., dot(N, uL));
+      }
+      fragColor = vec4(sqrt(color), 1.);
+   }`;
+
+   let flat = c => ({ ambient: c, diffuse: [0,0,0], specular: [0,0,0,1] });
+   let wallColor   = flat([.50, .48, .33]);
+   let shadowColor = flat([.09, .09, .05]);
+   let woods = [
+      { ambient: [.10,.05,.01], diffuse: [.55,.33,.10], specular: [0,0,0,1] },
+      { ambient: [.07,.03,.01], diffuse: [.35,.18,.05], specular: [0,0,0,1] },
+      { ambient: [.14,.09,.03], diffuse: [.60,.42,.16], specular: [0,0,0,1] },
+   ];
+
+   let cube = Shape.cube(), cylinder = Shape.cylinder(20), wedge = wedgeMesh();
+   let m = new Matrix();
+
+   // draw one block. The same function draws both the block and its shadow.
+   let block = (t, P, material) => {
+      m.push();
+         m.move(P);
+         m.turnZ(t.angle);
+         if (t.kind == 0)      { m.scale(px, px, pz);                     draw(cube, material, m); }
+         else if (t.kind == 1) { m.scale(px * 1.1, px * 1.1, pz);         draw(cylinder, material, m); }  // disc
+         else if (t.kind == 2) { m.turnX(Math.PI/2); m.scale(.7*px, pz, 1.3*px); draw(cylinder, material, m); }  // rod
+         else                  { m.scale(1.3 * px, 1.3 * px, pz);         draw(wedge, material, m); }
+      m.pop();
+   };
+
+   this.update = () => {
+
+      let L = trackedLight();
+      setUniform('3fv', 'uL', normalize(L));
+      let S = shadowMatrix(L);
+
+      m.identity();
+      m.perspective(10);
+      m.turnY((angleSlider.value/100 - .5) * Math.PI);
+
+      // WALL
+      m.push();
+         m.move(0, 0, -1);
+         m.scale(2, 2, .1);
+         draw(cube, wallColor, m);
+      m.pop();
+
+      // recomputed every frame, so blocks will follow once the bones move
+      let placed = targets.map(t => place(boneToWall(t), previewBox.checked ? .02 : t.h));
+
+      // BLOCKS
+      targets.forEach((t, i) => block(t, placed[i], woods[t.wood]));
+
+      // SHADOWS: same blocks again, flattened along the current light
+      m.push();
+         m.set(mxm(m.get(), S));
+         if (! previewBox.checked)
+            targets.forEach((t, i) => block(t, placed[i], shadowColor));
+      m.pop();
+   };
+}
+
+gl_start(canvas, new Scene());
+</script>
+</body>
